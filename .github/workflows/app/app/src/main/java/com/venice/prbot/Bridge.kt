@@ -2,11 +2,11 @@ package com.venice.prbot
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.ActivityManager
 import android.app.Instrumentation
 import android.content.*
 import android.graphics.Bitmap
 import android.graphics.Path
-import android.hardware.HardwareBuffer
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.*
@@ -90,16 +90,20 @@ object Bridge {
         val svc = InstaAccessibility.instance ?: return ""
         val latch = CountDownLatch(1)
         val out = arrayOfNulls<String>(1)
-        svc.takeScreenshot(Display.DEFAULT_DISPLAY, main,
+        svc.takeScreenshot(Display.DEFAULT_DISPLAY, { r -> main.post(r) },
             object : AccessibilityService.TakeScreenshotCallback {
-                override fun onSuccess(buffer: HardwareBuffer, colorSpace: Int) {
+                override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                     try {
-                        val bmp = Bitmap.wrapHardwareBuffer(buffer, null)
-                            ?.copy(Bitmap.Config.ARGB_8888, false)
-                        if (bmp != null) out[0] = save(bmp)
+                        val buffer = result.hardwareBuffer
+                        try {
+                            val bmp = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                                ?.copy(Bitmap.Config.ARGB_8888, false)
+                            if (bmp != null) out[0] = save(bmp)
+                        } finally {
+                            buffer.close()
+                        }
                     } catch (e: Exception) {
                     } finally {
-                        buffer.close()
                         latch.countDown()
                     }
                 }
