@@ -16,6 +16,7 @@
     </queries>
 
     <application
+        android:name=".App"
         android:label="PR Bot"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="true"
