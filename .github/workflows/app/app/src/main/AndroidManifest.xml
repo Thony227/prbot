@@ -35,6 +35,7 @@
         </activity>
 
         <service
+            <activity android:name=".CrashActivity" android:exported="false" android:process=":crash"/>
             android:name=".InstaAccessibility"
             android:exported="true"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
