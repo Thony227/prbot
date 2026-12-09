@@ -35,12 +35,7 @@ class MainActivity : android.app.Activity() {
     private fun rapport(t: Throwable) {
         val trace = Log.getStackTraceString(t)
         Log.e("PRBOT", trace)
-        try {
-            val f = File(getExternalFilesDir(null), "crash.txt")
-            f.parentFile?.mkdirs()
-            f.writeText(trace)
-        } catch (e: Exception) {
-        }
+        journal(this, "PLANTAGE\n$trace")
         try {
             val tv = TextView(this)
             tv.textSize = 10f
@@ -54,16 +49,22 @@ class MainActivity : android.app.Activity() {
     }
 
     private fun demarrer() {
+        journal(this, "1 onCreate")
         setContentView(R.layout.activity_main)
+        journal(this, "2 layout charge")
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Bridge.activity = this
         logView = findViewById<TextView>(R.id.log)
 
-        if (!Python.isStarted()) Python.start(AndroidPlatform(this))
+        val precedent = try {
+            File(getExternalFilesDir(null), "journal.txt").readText().takeLast(3000)
+        } catch (e: Exception) { "" }
+        if (precedent.isNotBlank()) appendLog("--- journal precedent ---\n" + precedent)
 
         val w = findViewById<WebView>(R.id.web)
         web = w
         Bridge.web = w
+        journal(this, "3 webview trouvee")
         w.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -76,6 +77,7 @@ class MainActivity : android.app.Activity() {
                 try {
                     v?.evaluateJavascript(
                         assets.open("bot.js").bufferedReader().readText(), null)
+                    journal(this@MainActivity, "4 bot.js injecte")
                 } catch (e: Exception) {
                     appendLog("bot.js: ${e.message}")
                 }
@@ -92,6 +94,7 @@ class MainActivity : android.app.Activity() {
             }
         }
         w.loadUrl("https://pr.social/tasks?net=instagram")
+        journal(this, "5 loadUrl lance")
 
         findViewById<Button>(R.id.start).setOnClickListener { startBot() }
         findViewById<Button>(R.id.stop).setOnClickListener { stopBot() }
@@ -99,6 +102,7 @@ class MainActivity : android.app.Activity() {
 
         if (Build.VERSION.SDK_INT >= 33)
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+        journal(this, "6 onCreate termine")
     }
 
     private fun openPerms() {
@@ -118,9 +122,11 @@ class MainActivity : android.app.Activity() {
         }
         thread = Thread {
             try {
+                if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
+                appendLog("Python demarre.")
                 Python.getInstance().getModule("prsocial_bot").callAttr("main")
             } catch (t: Throwable) {
-                appendLog("ERREUR: " + Log.getStackTraceString(t).take(2000))
+                appendLog("ERREUR: " + Log.getStackTraceString(t).take(2500))
             }
         }.also { it.start() }
     }
