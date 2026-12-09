@@ -8,8 +8,8 @@ import android.provider.Settings
 import android.view.WindowManager
 import android.webkit.*
 import android.widget.Button
+import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity   // sinon: android.app.Activity
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import java.io.File
@@ -40,7 +40,15 @@ class MainActivity : android.app.Activity() {
             userAgentString = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         }
-        web.webViewClient = WebViewClient()
+        web.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(v: WebView?, u: String?) {
+                try {
+                    v?.evaluateJavascript(
+                        assets.open("bot.js").bufferedReader().readText(), null)
+                } catch (e: Exception) {
+                }
+            }
+        }
         web.webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(
                 v: WebView?, cb: ValueCallback<Array<Uri>>?,
@@ -64,6 +72,7 @@ class MainActivity : android.app.Activity() {
 
     private fun openPerms() {
         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        startActivity(Intent(Settings.ACTION_OPEN_DOCUMENT))
         startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
             Uri.parse("package:$packageName")))
         startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
@@ -98,6 +107,7 @@ class MainActivity : android.app.Activity() {
     }
 
     override fun onResume() { super.onResume(); resumed = true }
+
     override fun onPause() { super.onPause(); resumed = false }
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); Bridge.bringFront() }
