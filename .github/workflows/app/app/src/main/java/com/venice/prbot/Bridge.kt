@@ -2,9 +2,11 @@ package com.venice.prbot
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.Instrumentation
 import android.content.*
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.hardware.HardwareBuffer
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.*
@@ -45,17 +47,14 @@ object Bridge {
     @JvmStatic fun tap(x: Int, y: Int, method: Int): Boolean {
         val svc = InstaAccessibility.instance ?: return false
         val strokes = ArrayList<GestureDescription.StrokeDescription>()
-        if (method == 1) {
-            val p = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
-            strokes.add(GestureDescription.StrokeDescription(p, 0, 80))
-        } else if (method == 3) {
+        if (method == 3) {
             val p1 = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val p2 = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             strokes.add(GestureDescription.StrokeDescription(p1, 0, 60))
             strokes.add(GestureDescription.StrokeDescription(p2, 120, 60))
         } else {
             val p = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
-            strokes.add(GestureDescription.StrokeDescription(p, 0, 60))
+            strokes.add(GestureDescription.StrokeDescription(p, 0, if (method == 1) 80 else 60))
         }
         val b = GestureDescription.Builder()
         strokes.forEach { b.addStroke(it) }
@@ -69,27 +68,54 @@ object Bridge {
         return ok
     }
 
+    @JvmStatic fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int): Boolean {
+        val svc = InstaAccessibility.instance ?: return false
+        val p = Path().apply {
+            moveTo(x1.toFloat(), y1.toFloat()); lineTo(x2.toFloat(), y2.toFloat())
+        }
+        val latch = CountDownLatch(1)
+        var ok = false
+        svc.dispatchGesture(
+            GestureDescription.Builder().addStroke(
+                GestureDescription.StrokeDescription(p, 0, ms.toLong())).build(),
+            object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(g: GestureDescription?) { ok = true; latch.countDown() }
+                override fun onCancelled(g: GestureDescription?) { latch.countDown() }
+            }, null)
+        latch.await(5, TimeUnit.SECONDS)
+        return ok
+    }
+
     @JvmStatic fun screenshot(): String {
         val svc = InstaAccessibility.instance ?: return ""
         val latch = CountDownLatch(1)
         val out = arrayOfNulls<String>(1)
-        svc.takeScreenshot(Display.DEFAULT_DISPLAY, main) { buf, err ->
-            if (err == null && buf != null) {
-                val bmp = Bitmap.wrapHardwareBuffer(buf, null)?.copy(Bitmap.Config.ARGB_8888, false)
-                buf.close()
-                if (bmp != null) out[0] = save(bmp)
-            }
-            latch.countDown()
-        }
+        svc.takeScreenshot(Display.DEFAULT_DISPLAY, main,
+            object : AccessibilityService.TakeScreenshotCallback {
+                override fun onSuccess(buffer: HardwareBuffer, colorSpace: Int) {
+                    try {
+                        val bmp = Bitmap.wrapHardwareBuffer(buffer, null)
+                            ?.copy(Bitmap.Config.ARGB_8888, false)
+                        if (bmp != null) out[0] = save(bmp)
+                    } catch (e: Exception) {
+                    } finally {
+                        buffer.close()
+                        latch.countDown()
+                    }
+                }
+
+                override fun onFailure(errorCode: Int) { latch.countDown() }
+            })
         latch.await(9, TimeUnit.SECONDS)
         return out[0] ?: ""
     }
 
     private fun save(bmp: Bitmap): String {
-        val dir = File(activity!!.getExternalFilesDir("preuves"), "").apply { mkdirs() }
+        val a = activity ?: return ""
+        val dir = File(a.getExternalFilesDir("preuves"), "").apply { mkdirs() }
         val f = File(dir, "preuve_${System.currentTimeMillis()}.png")
         FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        MediaScannerConnection.scanFile(activity, arrayOf(f.absolutePath), null, null)
+        MediaScannerConnection.scanFile(a, arrayOf(f.absolutePath), null, null)
         return f.absolutePath
     }
 
@@ -97,7 +123,9 @@ object Bridge {
         val a = activity ?: return false
         val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (pkg.isNotEmpty()) i.setPackage(pkg)
-        return try { a.startActivity(i); true } catch (e: Exception) {
+        return try {
+            a.startActivity(i); true
+        } catch (e: Exception) {
             try {
                 i.setPackage(null); a.startActivity(i); true
             } catch (e2: Exception) { false }
@@ -131,13 +159,10 @@ object Bridge {
     }
 
     @JvmStatic fun key(code: Int) {
-        val svc = InstaAccessibility.instance ?: return
-        main.post {
-            svc.dispatchGesture(
-                GestureDescription.Builder().build(), null, null)
+        try {
+            Instrumentation().sendKeyDownUpSync(code)
+        } catch (e: Exception) {
         }
-        val inst = Instrumentation()
-        inst.sendKeyDownUpSync(code)
     }
 
     @JvmStatic fun clipboard(txt: String) {
