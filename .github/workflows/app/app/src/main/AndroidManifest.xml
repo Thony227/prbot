@@ -18,7 +18,9 @@
     <application
         android:label="PR Bot"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="true"
+        android:extractNativeLibs="true"
+        android:hardwareAccelerated="true">
 
         <activity
             android:name=".MainActivity"
@@ -45,6 +47,10 @@
         <service
             android:name=".BotService"
             android:foregroundServiceType="specialUse"
-            android:exported="false"/>
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Automatisation de taches en arriere-plan"/>
+        </service>
     </application>
 </manifest>
