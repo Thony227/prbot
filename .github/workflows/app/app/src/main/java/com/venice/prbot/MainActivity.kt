@@ -24,7 +24,6 @@ class MainActivity : android.app.Activity() {
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
-        Thread.setDefaultUncaughtExceptionHandler { _, e -> rapport(e) }
         try {
             demarrer()
         } catch (t: Throwable) {
