@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:orientation="horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="8dp">
+        <Button android:id="@+id/start" android:text="Démarrer"
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
+        <Button android:id="@+id/stop" android:text="Stop"
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
+        <Button android:id="@+id/perm" android:text="Autorisations"
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
+    </LinearLayout>
+
+    <WebView android:id="@+id/web"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"/>
+
+    <ScrollView android:id="@+id/logscroll"
+        android:layout_width="match_parent"
+        android:layout_height="140dp"
+        android:background="#111111">
+        <TextView android:id="@+id/log"
+            android:textColor="#00FF88" android:textSize="11sp"
+            android:fontFamily="monospace"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:padding="6dp"/>
+    </ScrollView>
+</LinearLayout>
