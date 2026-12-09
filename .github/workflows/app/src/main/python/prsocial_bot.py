@@ -1,37 +1,23 @@
-# prsocial_bot.py
-import argparse
-import html
+# -*- coding: utf-8 -*-
+# Bot pr.social - version APK (WebView + AccessibilityService, sans Termux ni ADB)
 import json
+import json as _json
 import os
+import random
 import re
 import time
-import random
-import subprocess
 import unicodedata
 from collections import deque
 from datetime import datetime
 from urllib.parse import urlparse, parse_qs, unquote
-from playwright.sync_api import sync_playwright
 
-# ==================================================
-# BOT PR.SOCIAL 100% ANDROID (SANS PC) - Termux + Ubuntu (proot-distro)
-# ==================================================
+from java import jclass
 
-MODE_NAVIGATION = "adb_local"
-CDP_URL = "http://127.0.0.1:9222"
-ADB_PORT_PAR_DEFAUT = ""
-PAQUET_CHROME = "com.android.chrome"
+Bridge = jclass("com.venice.prbot.Bridge")
+
 PAQUET_INSTAGRAM = "com.instagram.android"
 INSTAGRAM_VIA_APP = True
-DOSSIER_PROFIL = os.path.expanduser("~/profil_prsocial_insta")
 HEADLESS = True
-CONNEXION = False
-CONNEXION_TERMINAL = False
-USER_AGENT_MOBILE = (
-    "Mozilla/5.0 (Linux; Android 13; Pixel 7) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/124.0.0.0 Mobile Safari/537.36"
-)
 
 PRSOCIAL_URL = "https://pr.social/tasks?net=instagram"
 NOMBRE_TACHES = 0
@@ -50,22 +36,20 @@ MAX_ECHECS_CONSECUTIFS = 6
 MAX_REINITIALISATIONS = 5
 ACTUALISATION_MIN = 3
 ACTUALISATION_MAX = 5
-DELAI_MAX_ACTION_APP = 18
+DELAI_MAX_ACTION_APP = 22
 DELAI_OUVERTURE_APP = 0.3
 DELAI_REPLI_APP = 1.8
-# Un like non confirmé renvoyait "ok" : pr.social refusait ensuite la vérification.
 ACCEPTER_LIKE_NON_LU = False
 ATTENTE_APRES_ACTION = 0.9
 RAFRAICHIR_OBSTACLES = 10
 
 PREUVES_ACTIVES = True
-DOSSIER_PREUVES = "/sdcard/Pictures/PRSocial"
-DOSSIER_PREUVES_LOCAL = os.path.expanduser("~/preuves_prsocial")
 GARDER_PREUVES = 30
 
 TYPES_ACTIFS = {"follow", "like", "comment", "story", "vue", "save", "repost"}
-# 220/h est la limite théorique, mais Instagram bride bien avant.
 MAX_ACTIONS_PAR_HEURE = 150
+
+DOSSIER_DONNEES = "/data/data/com.venice.prbot/files"
 
 SEGMENTS_PUBLICATION = {"p", "reel", "reels", "tv"}
 SEGMENTS_NON_PROFIL = SEGMENTS_PUBLICATION | {
@@ -82,14 +66,11 @@ TEXTES_DEJA_ENREGISTRE = {"supprimé des enregistrements", "retiré des enregist
                           "remove from saved", "unsave", "saved"}
 POPUPS_APP_FERMER = {"pas maintenant", "not now", "plus tard", "ne pas autoriser", "don't allow",
                      "refuser", "decline", "non merci", "no thanks"}
-# Ces messages sont cherchés dans n'importe quel libellé (toasts, modales).
 MESSAGES_BLOCAGE = ("action bloquée", "action blocked", "nous limitons certaines activités",
                     "we restrict certain activity")
-# Ceux-là sont trop courants dans les légendes : on ne les lit que sur des libellés courts.
 MESSAGES_BLOCAGE_COURTS = ("try again later", "réessayer plus tard", "réessayez plus tard")
 TAILLE_LABEL_BLOCAGE = 70
 
-SEL_BOUTONS_ACTION = "button:not(.trow):visible, a:visible, [role='button']:visible"
 TEXTES_DEJA_PRISE = ("déjà pris cette tâche", "deja pris cette tache",
                      "vous avez déjà pris", "vous avez deja pris")
 
@@ -97,12 +78,10 @@ RE_PREUVE = re.compile(
     r"(capture d'[ée]cran|screenshot|tangkapan layar|"
     r"joindre (une )?(photo|capture|preuve)|ajouter (une )?(photo|capture)|"
     r"envoyer (une )?(photo|capture|preuve)|preuve (photo|visuelle|de l'action))", re.I)
-# "Aucune capture d'écran n'est nécessaire" ne doit pas déclencher de capture.
 RE_PREUVE_NEGATIVE = re.compile(
     r"(aucune capture|pas de capture|aucun screenshot|"
     r"n'est pas n[ée]cessaire|pas n[ée]cessaire|not required|no screenshot)", re.I)
 RE_PLACES = re.compile(r"(\d+)\s*(places?|slots?)\b", re.I)
-# "0 place" doit être un nombre entier : sinon "10 places" est écarté aussi.
 RE_PLACES_ZERO = re.compile(r"(?<!\d)0\s*places?\b", re.I)
 MESSAGES_PLACES_VIDES = (
     "toutes les places sont prises", "toutes les places sont deja prises",
@@ -115,24 +94,90 @@ RE_LIMITE = re.compile(
     r"vous avez atteint la limite|limite atteinte|limite de t[âa]ches|"
     r"cette cat[ée]gorie[^.]{0,40}(reviendra|disponible|ouverte)|"
     r"trop de t[âa]ches|too many tasks)", re.I)
-# Limite qui ne vise pas un type précis : tout le bot doit s'arrêter.
 RE_LIMITE_GLOBALE = re.compile(
     r"(limite horaire|limite par heure|heure limite|hourly limit|"
     r"vous avez atteint la limite|limite atteinte|trop de t[âa]ches|too many tasks)", re.I)
 
-_ADB_SERIAL = None
 _DERNIERE_PREUVE = None
 _PREUVES_TEMP = deque(maxlen=GARDER_PREUVES)
 _LIMITES_PAR_TYPE = {}
 _LIMITE_GLOBALE = 0.0
 _OBSTACLES = None
 _TACHES_DEPUIS_OBSTACLES = 0
+_TAILLE_ECRAN = None
+_AIDE_PERMISSION_AFFICHEE = False
+_ECHECS_EN_COURS = 0
+
 
 def log(message):
-    print(f"[{datetime.now():%H:%M:%S}] {message}", flush=True)
+    ligne = f"[{datetime.now():%H:%M:%S}] {message}"
+    print(ligne, flush=True)
+    try:
+        Bridge.log(ligne)
+    except Exception:
+        pass
+
 
 def norm(texte):
     return re.sub(r"\s+", " ", (texte or "").replace("’", "'").strip().lower())
+
+
+# ==================================================
+# PAGE (WebView)
+# ==================================================
+class _Page:
+    def _eval(self, js, *args):
+        if args:
+            code = "(%s)(%s)" % (js, ",".join(_json.dumps(a) for a in args))
+        elif "=>" in js:
+            code = "(%s)()" % js
+        else:
+            code = js
+        try:
+            raw = str(Bridge.js(code))
+        except Exception:
+            return None
+        try:
+            return _json.loads(raw)
+        except Exception:
+            return raw
+
+    def evaluate(self, js, *args):
+        return self._eval(js, *args)
+
+    def goto(self, url, **_):
+        Bridge.js(f"location.href={_json.dumps(url)}")
+
+    def reload(self, **_):
+        Bridge.js("location.reload()")
+
+    def bring_to_front(self):
+        Bridge.bringFront()
+
+    def url(self):
+        try:
+            return str(Bridge.url())
+        except Exception:
+            return ""
+
+    def is_closed(self):
+        return False
+
+    def close(self):
+        pass
+
+    def inner_text(self, sel):
+        try:
+            return norm(str(Bridge.js(f"bot.text({_json.dumps(sel)})")))
+        except Exception:
+            return ""
+
+    def press(self, touche):
+        Bridge.key(111 if touche == "Escape" else 66)
+
+
+PR = _Page()
+
 
 # ==================================================
 # LIMITES HORAIRES
@@ -142,6 +187,7 @@ def bloquer_type(tache, secondes):
         return
     _LIMITES_PAR_TYPE[tache] = time.time() + max(60, secondes)
     log(f"Limite horaire pour '{tache}' : type écarté {int(max(60, secondes) / 60)} min.")
+
 
 def type_bloque(tache):
     fin = _LIMITES_PAR_TYPE.get(tache)
@@ -153,8 +199,8 @@ def type_bloque(tache):
         return False
     return True
 
+
 def delai_limite(texte):
-    """Lit la durée imposée par pr.social, y compris "1 h 30"."""
     t = norm(texte or "")
     heures = re.search(r"(\d{1,2})\s*(?:h\b|heures?|hour)", t)
     minutes = re.search(r"(\d{1,3})\s*(?:min|minutes?)", t)
@@ -164,16 +210,19 @@ def delai_limite(texte):
         return min(max(total, 60), 4 * 3600)
     return 15 * 60
 
+
 def bloquer_global(secondes):
     global _LIMITE_GLOBALE
     _LIMITE_GLOBALE = time.time() + max(120, secondes)
     log(f"Limite globale affichée : pause imposée {int(max(120, secondes) / 60)} min.")
+
 
 def respecter_limite_globale():
     while _LIMITE_GLOBALE > time.time():
         reste = _LIMITE_GLOBALE - time.time()
         pause_longue("Limite imposée par pr.social", reste, reste + 15)
     log("Limite globale terminée.")
+
 
 def appliquer_limite(panneau, tache=None):
     secondes = panneau.get("delai_limite") or 15 * 60
@@ -182,10 +231,11 @@ def appliquer_limite(panneau, tache=None):
     else:
         bloquer_type(tache, secondes)
 
+
 # ==================================================
 # MÉMOIRE
 # ==================================================
-FICHIER_MEMOIRE = os.path.expanduser("~/prsocial_memoire.json")
+FICHIER_MEMOIRE = os.path.join(DOSSIER_DONNEES, "prsocial_memoire.json")
 DUREE_MEMOIRE = 6 * 3600
 ANNULER_TACHES_INUTILES = True
 DELAI_REESSAI_BANNIERE = 180
@@ -193,6 +243,7 @@ DELAI_REESSAI_BANNIERE = 180
 _MEMOIRE = None
 _BANNIERE_REPRISE = 0.0
 _HORODATAGE_ACTIONS = deque()
+
 
 def _memoire():
     global _MEMOIRE
@@ -204,9 +255,11 @@ def _memoire():
             _MEMOIRE = {}
     return _MEMOIRE
 
+
 def deja_fait(cle):
     t = _memoire().get((cle or "").lower())
     return bool(t and time.time() - t < DUREE_MEMOIRE)
+
 
 def memoriser(cle):
     mem = _memoire()
@@ -215,27 +268,32 @@ def memoriser(cle):
     for k in [k for k, t in mem.items() if t < limite]:
         del mem[k]
     try:
+        os.makedirs(DOSSIER_DONNEES, exist_ok=True)
         with open(FICHIER_MEMOIRE, "w", encoding="utf-8") as f:
             json.dump(mem, f)
     except Exception:
         pass
 
+
 def banniere_ignoree():
     return time.time() < _BANNIERE_REPRISE
+
 
 def ignorer_banniere():
     global _BANNIERE_REPRISE
     _BANNIERE_REPRISE = time.time() + DELAI_REESSAI_BANNIERE
 
+
 def reprendre_banniere():
     global _BANNIERE_REPRISE
     _BANNIERE_REPRISE = 0.0
 
+
 def noter_action():
     _HORODATAGE_ACTIONS.append(time.time())
 
+
 def attendre_plafond():
-    """Boucle : un simple if laissait repartir le bot au-dessus du plafond."""
     while True:
         while _HORODATAGE_ACTIONS and time.time() - _HORODATAGE_ACTIONS[0] > 3600:
             _HORODATAGE_ACTIONS.popleft()
@@ -243,175 +301,63 @@ def attendre_plafond():
             return
         pause_longue("Plafond horaire d'actions atteint", 120, 240)
 
+
 # ==================================================
-# ANDROID / TERMUX
+# ANDROID
 # ==================================================
 def wake_lock(activer=True):
-    cmd = "termux-wake-lock" if activer else "termux-wake-unlock"
-    for bin_path in (cmd, f"/data/data/com.termux/files/usr/bin/{cmd}"):
-        try:
-            subprocess.run([bin_path], capture_output=True, timeout=5)
-            return
-        except Exception:
-            continue
+    pass
+
 
 def adb(*args, serial=None, timeout=20):
-    commande = ["adb"]
-    if serial:
-        commande.extend(["-s", serial])
-    commande.extend(args)
-    try:
-        r = subprocess.run(commande, capture_output=True, text=True, timeout=timeout)
-        return r.returncode == 0, (r.stdout + r.stderr).strip()
-    except FileNotFoundError:
-        return False, "ADB introuvable : installe-le avec `apt install adb`."
-    except Exception as erreur:
-        return False, str(erreur)
+    return True, "ok"
 
-def trouver_appareil_adb():
-    ok, sortie = adb("devices")
-    if not ok:
-        return None, sortie
-    for ligne in sortie.splitlines():
-        morceaux = ligne.strip().split()
-        if len(morceaux) >= 2 and morceaux[1] == "device":
-            return morceaux[0], sortie
-    return None, sortie
-
-def _cible(valeur):
-    return valeur if ":" in valeur else f"127.0.0.1:{valeur}"
-
-def connecter_adb_sans_fil():
-    if ADB_PORT_PAR_DEFAUT:
-        ok, sortie = adb("connect", _cible(ADB_PORT_PAR_DEFAUT))
-        log(sortie)
-        serial, _ = trouver_appareil_adb()
-        if serial:
-            return serial
-
-    print("\nAucun appareil ADB local connecté.")
-    print("Active 'Débogage sans fil' dans les Options développeurs (écran partagé conseillé).")
-
-    pair_info = input("1) Port d'appairage (vide si déjà appairé) : ").strip()
-    if pair_info:
-        code = input("   Code d'appairage à 6 chiffres : ").strip()
-        ok, sortie = adb("pair", _cible(pair_info), code)
-        log(sortie)
-        if not ok:
-            return None
-
-    conn_info = input("2) Port de connexion (ex: 37549) : ").strip()
-    if not conn_info:
-        return None
-    ok, sortie = adb("connect", _cible(conn_info))
-    log(sortie)
-    serial, _ = trouver_appareil_adb()
-    return serial
-
-def preparer_android():
-    global _ADB_SERIAL
-    wake_lock(True)
-
-    serial, sortie = trouver_appareil_adb()
-    if not serial:
-        if "introuvable" in sortie.lower():
-            log(sortie)
-            return False
-        serial = connecter_adb_sans_fil()
-        if not serial:
-            log("Impossible de connecter ADB en local.")
-            return False
-
-    _ADB_SERIAL = serial
-    log(f"Téléphone connecté en local : {serial}")
-
-    adb("forward", "tcp:9222", "localabstract:chrome_devtools_remote", serial=serial)
-    if not devtools_joignable():
-        adb("shell", "am", "start", "-n", f"{PAQUET_CHROME}/com.google.android.apps.chrome.Main",
-            serial=serial)
-        pause(1.5)
-        adb("forward", "tcp:9222", "localabstract:chrome_devtools_remote", serial=serial)
-    ok, sortie = adb("forward", "tcp:9222", "localabstract:chrome_devtools_remote", serial=serial)
-    if not ok:
-        log(f"Échec de la redirection du port : {sortie}")
-        return False
-    log("Port 9222 redirigé vers Chrome Android.")
-
-    adb("shell", "svc", "power", "stayon", "true", serial=serial)
-    adb("shell", "input", "keyevent", "KEYCODE_WAKEUP", serial=serial)
-    if PREUVES_ACTIVES:
-        adb("shell", "mkdir", "-p", DOSSIER_PREUVES, serial=serial)
-        try:
-            os.makedirs(DOSSIER_PREUVES_LOCAL, exist_ok=True)
-        except Exception:
-            pass
-        if not os.path.isdir("/sdcard"):
-            log("Note : /sdcard n'est pas visible ici, les captures seront copiées par adb pull.")
-    if INSTAGRAM_VIA_APP and not verifier_injection():
-        return False
-    return True
 
 def devtools_joignable():
-    try:
-        import urllib.request
-        urllib.request.urlopen(CDP_URL + "/json/version", timeout=2).read()
-        return True
-    except Exception:
-        return False
-
-def verifier_injection():
-    ok, sortie = adb("shell", "input", "keyevent", "KEYCODE_WAKEUP", serial=_ADB_SERIAL)
-    if (not ok) or re.search(r"exception|permission|denied|inject", sortie, re.I):
-        log(f"ADB ne peut PAS simuler d'appuis : {sortie[:150]}")
-        log("Xiaomi/Redmi/POCO : Options développeurs > active 'Débogage USB (paramètres de sécurité)'.")
-        return False
-    if not ui_dump():
-        log("ATTENTION : ADB n'arrive pas à lire l'écran (uiautomator dump).")
-    else:
-        log("Contrôle ADB OK : lecture de l'écran et appuis autorisés.")
     return True
 
+
+def verifier_injection():
+    if not Bridge.dump():
+        log("Accessibility ne lit pas l'écran : active le service PR Bot.")
+        return False
+    log("Accessibility OK : lecture d'écran et appuis autorisés.")
+    return True
+
+
+def preparer_android():
+    return verifier_injection()
+
+
 def nettoyer_android():
-    try:
-        if MODE_NAVIGATION == "adb_local" and _ADB_SERIAL:
-            adb("shell", "svc", "power", "stayon", "false", serial=_ADB_SERIAL)
-        wake_lock(False)
-    except Exception:
-        pass
+    pass
+
 
 def capturer_ecran():
-    if not _ADB_SERIAL or not PREUVES_ACTIVES:
+    if not PREUVES_ACTIVES:
         return None
-    adb("shell", "mkdir", "-p", DOSSIER_PREUVES, serial=_ADB_SERIAL)
-    chemin = f"{DOSSIER_PREUVES}/preuve_{int(time.time() * 1000)}.png"
-    ok, _ = adb("shell", "screencap", "-p", chemin, serial=_ADB_SERIAL, timeout=12)
-    if not ok:
+    try:
+        chemin = str(Bridge.screenshot())
+    except Exception:
+        chemin = ""
+    if not chemin:
         return None
-    adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
-        "-d", f"file://{chemin}", serial=_ADB_SERIAL)
     _PREUVES_TEMP.append(chemin)
     return chemin
 
+
 def _copier_preuve_locale(chemin):
-    """Playwright lit les fichiers côté proot : on rapatrie la capture par adb."""
-    try:
-        os.makedirs(DOSSIER_PREUVES_LOCAL, exist_ok=True)
-        local = os.path.join(DOSSIER_PREUVES_LOCAL, os.path.basename(chemin))
-        ok, _ = adb("pull", chemin, local, serial=_ADB_SERIAL, timeout=25)
-        if ok and os.path.isfile(local):
-            return local
-    except Exception:
-        pass
-    return None
+    return chemin if chemin and os.path.isfile(chemin) else None
+
 
 def purger_preuves():
     while len(_PREUVES_TEMP) > GARDER_PREUVES:
         vieux = _PREUVES_TEMP.popleft()
-        adb("shell", "rm", "-f", vieux, serial=_ADB_SERIAL)
         try:
-            os.remove(os.path.join(DOSSIER_PREUVES_LOCAL, os.path.basename(vieux)))
+            os.remove(vieux)
         except Exception:
             pass
+
 
 # ==================================================
 # GÉNÉRAL
@@ -419,6 +365,7 @@ def purger_preuves():
 def pause(minimum, maximum=None):
     duree = minimum if maximum is None else random.uniform(minimum, maximum)
     time.sleep(max(0.04, duree * FACTEUR_VITESSE))
+
 
 def attendre_condition(fn, timeout=3.0, intervalle=0.08):
     fin = time.time() + timeout
@@ -432,6 +379,7 @@ def attendre_condition(fn, timeout=3.0, intervalle=0.08):
         time.sleep(intervalle)
     return None
 
+
 def pause_longue(raison="Pause de régulation", minimum=None, maximum=None):
     duree = random.uniform(minimum or PAUSE_LONGUE_MIN, maximum or PAUSE_LONGUE_MAX)
     duree = min(max(duree, 5), 295)
@@ -440,127 +388,45 @@ def pause_longue(raison="Pause de régulation", minimum=None, maximum=None):
     time.sleep(duree)
     log("Reprise du bot !")
 
+
 def devant(page):
     try:
         page.bring_to_front()
     except Exception:
         pass
 
-def trouver_page(context, motif):
-    for page in context.pages:
-        try:
-            if not page.is_closed() and motif in page.url.lower():
-                return page
-        except Exception:
-            continue
-    return None
+
+def ouvrir_prsocial(context=None):
+    if "pr.social" not in PR.url().lower():
+        PR.goto(PRSOCIAL_URL)
+        attendre_condition(lambda: "pr.social" in PR.url().lower(), timeout=10.0)
+    PR.bring_to_front()
+    pause(0.3, 0.5)
+    return PR
+
 
 def ouvrir_page(context, url, motif):
-    page = None
-    try:
-        page = context.new_page()
-        page.goto(url, wait_until="domcontentloaded", timeout=35000)
-        return page
-    except Exception as erreur:
-        log(f"Nouvel onglet via Playwright impossible ({str(erreur)[:70]}).")
-        try:
-            if page and not page.is_closed():
-                page.close()
-        except Exception:
-            pass
+    PR.goto(url)
+    attendre_condition(lambda: motif in PR.url().lower(), timeout=10.0)
+    return PR
 
-    if not _ADB_SERIAL:
-        return None
-
-    anciennes = list(context.pages)
-    adb("shell", "am", "start", "-a", "android.intent.action.VIEW",
-        "-d", f"'{url}'", "-p", PAQUET_CHROME, serial=_ADB_SERIAL)
-    fin = time.time() + 20
-    while time.time() < fin:
-        for p in context.pages:
-            try:
-                if p not in anciennes and motif in p.url.lower():
-                    try:
-                        p.wait_for_load_state("domcontentloaded", timeout=10000)
-                    except Exception:
-                        pass
-                    return p
-            except Exception:
-                continue
-        time.sleep(0.3)
-    return None
-
-URLS_VIDES = ("about:blank", "chrome://newtab/", "chrome://new-tab-page/",
-              "chrome-search://local-ntp/local-ntp.html", "")
-
-def nettoyer_onglets(context, garder):
-    for page in list(context.pages):
-        if page is garder:
-            continue
-        try:
-            if page.is_closed():
-                continue
-            url = page.url.lower()
-            if "pr.social" in url or url.rstrip("/") in URLS_VIDES:
-                page.close()
-        except Exception:
-            continue
-
-def ouvrir_prsocial(context):
-    pr = trouver_page(context, "pr.social")
-    if pr is None:
-        for page in context.pages:
-            try:
-                if not page.is_closed() and page.url.lower().rstrip("/") in URLS_VIDES:
-                    log("Ouverture de PR.SOCIAL dans l'onglet vide existant...")
-                    page.goto(PRSOCIAL_URL, wait_until="domcontentloaded", timeout=35000)
-                    pr = page
-                    break
-            except Exception:
-                continue
-    if pr is None:
-        log("Ouverture de PR.SOCIAL...")
-        pr = ouvrir_page(context, PRSOCIAL_URL, "pr.social")
-        if pr is None:
-            return None
-    nettoyer_onglets(context, pr)
-    devant(pr)
-    pause(0.3, 0.5)
-    return pr
 
 def lire_texte(pr, selecteur="#app"):
-    try:
-        loc = pr.locator(selecteur).first
-        if loc.count():
-            return norm(loc.inner_text())
-    except Exception:
-        pass
-    return ""
+    return pr.inner_text(selecteur)
+
 
 def panneau_visible(pr):
-    try:
-        ov = pr.locator(".ov[data-go='feed'], .ov")
-        for i in range(min(ov.count(), 3)):
-            if ov.nth(i).is_visible():
-                return True
-    except Exception:
-        pass
-    return False
+    return bool(pr.evaluate("() => !!document.querySelector('.ov')"))
+
 
 def fermer_panneau(pr):
-    try:
-        if panneau_visible(pr):
-            pr.keyboard.press("Escape")
-            attendre_condition(lambda: not panneau_visible(pr), timeout=0.8, intervalle=0.06)
-        if panneau_visible(pr):
-            try:
-                pr.locator(".ov[data-go='feed']").first.click(position={"x": 5, "y": 5}, timeout=2000)
-                attendre_condition(lambda: not panneau_visible(pr), timeout=0.8, intervalle=0.06)
-            except Exception:
-                pass
-        return not panneau_visible(pr)
-    except Exception:
-        return False
+    pr.press("Escape")
+    time.sleep(0.15)
+    if panneau_visible(pr):
+        pr.evaluate("() => { const e = document.elementFromPoint(5, 5); if (e) e.click(); }")
+        time.sleep(0.2)
+    return not panneau_visible(pr)
+
 
 # ==================================================
 # TYPAGE
@@ -581,7 +447,6 @@ def type_tache(texte):
         return "save"
     if re.search(r"\b(story|stories)\b", t):
         return "story"
-    # "aimer" AVANT "voir" : "voir la publication puis aimer" doit rester un like.
     if re.search(r"\b(like|likes|j'aime|aimer|aimez|aime)\b", t):
         return "like"
     if re.search(r"\b(vue|vues|view|views|regarder|regardez|voir|watch)\b", t):
@@ -590,9 +455,11 @@ def type_tache(texte):
         return "follow"
     return None
 
+
 def est_tache_valide(texte):
     t = type_tache(texte)
     return t if (t and t in TYPES_ACTIFS) else None
+
 
 def duree_demandee(texte):
     t = norm(texte)
@@ -602,6 +469,7 @@ def duree_demandee(texte):
     if re.search(r"jusqu'[àa] la fin|en entier|enti[èe]rement|jusqu'au bout", t):
         return 15
     return 5
+
 
 def normaliser_url(href):
     href = (href or "").strip()
@@ -618,6 +486,7 @@ def normaliser_url(href):
     except Exception:
         pass
     return href
+
 
 def analyser_lien_instagram(href):
     href = normaliser_url(href)
@@ -651,6 +520,7 @@ def analyser_lien_instagram(href):
 
     return (f"https://www.instagram.com/{parts[0]}/", "profil", parts[0])
 
+
 # ==================================================
 # LECTURE DU PANNEAU
 # ==================================================
@@ -661,11 +531,11 @@ JS_LIRE_PANNEAU = r"""() => {
     const champFichier = !!ov.querySelector('input[type="file"]');
     const liens = Array.from(ov.querySelectorAll('a[href*="instagram.com"]'))
         .map(a => a.getAttribute('href') || '').filter(Boolean);
-    let commentaire = '', noeudCommentaire = null;
+    let commentaire = '';
     for (const el of ov.querySelectorAll('[class*="quote"], [class*="code"], code, [class*="comment"], blockquote')) {
         const t = (el.innerText || '').replace(/\s+/g, ' ').trim();
         if (t && t.length < 400 && !/^(commentaire|comment)\b/i.test(t)) {
-            commentaire = t; noeudCommentaire = el; break;
+            commentaire = t; break;
         }
     }
     const boutons = Array.from(ov.querySelectorAll('button, a, [role="button"]'))
@@ -683,18 +553,15 @@ JS_PLACES_PRISES = r"""() => {
     return textes.some(m => t.includes(m)) || /(?<!\d)0\s*places?\b/.test(t);
 }"""
 
+
 def places_prises(pr):
     try:
         return bool(pr.evaluate(JS_PLACES_PRISES))
     except Exception:
         return False
 
-def attendre_panneau_ou_place(pr, timeout=6.0):
-    """Rend 'prise' dès qu'une place est perdue, sinon le panneau lu (ou None).
 
-    Attendre le panneau au lieu d'un délai fixe évite de cliquer dans le vide
-    quand la connexion est lente, sans pour autant rater une place déjà prise.
-    """
+def attendre_panneau_ou_place(pr, timeout=6.0):
     fin = time.time() + timeout
     while time.time() < fin:
         if places_prises(pr):
@@ -706,8 +573,8 @@ def attendre_panneau_ou_place(pr, timeout=6.0):
         time.sleep(0.08)
     return None
 
+
 def sauter_place_prise(pr, mission_id=None, ignorees=None):
-    """Place perdue : pr.social propose lui-même "Tâche suivante", on l'utilise."""
     if mission_id and ignorees is not None:
         ignorees.add(mission_id)
     if cliquer_tache_suivante(pr):
@@ -717,12 +584,13 @@ def sauter_place_prise(pr, mission_id=None, ignorees=None):
     log("Place déjà prise : panneau refermé.")
     return False
 
+
 def lire_panneau(pr):
     try:
         brut = pr.evaluate(JS_LIRE_PANNEAU)
     except Exception:
         brut = None
-    if not brut:
+    if not brut or not isinstance(brut, dict):
         return None
 
     texte = brut.get("texte") or ""
@@ -762,6 +630,7 @@ def lire_panneau(pr):
     panneau["verifier"] = bool(re.search(r"\bv[ée]rifier\b", libelles))
     return panneau
 
+
 def decrire_panneau(panneau):
     if not panneau:
         return "panneau illisible"
@@ -777,12 +646,14 @@ def decrire_panneau(panneau):
         morceaux.append(f"duree={panneau['duree']}s")
     return " | ".join(morceaux)
 
+
 def panneau_est_valide(panneau):
     if panneau is None:
         return True
     if panneau["places_vides"]:
         return False
     return panneau["type"] is not None and bool(panneau["liens"])
+
 
 def construire_actions(panneau):
     if not panneau:
@@ -821,32 +692,29 @@ def construire_actions(panneau):
     actions.append({"href": cible[0], "action": "follow", "duree": 0, "pseudo": cible[2]})
     return actions
 
+
 # ==================================================
 # ACTIONS SUR PR.SOCIAL
 # ==================================================
-def bouton_visible(pr, motif, selecteur=SEL_BOUTONS_ACTION):
+def bouton_visible(pr, motif, selecteur=None):
     try:
-        loc = pr.locator(selecteur).filter(has_text=re.compile(motif, re.I))
-        return loc.count() > 0
+        return bool(pr.evaluate("(m) => bot.visible(m)", motif))
     except Exception:
         return False
 
+
 def cliquer_bouton_texte(pr, motif, description, timeout=TIMEOUT_CHARGEMENT, silencieux=False,
-                         selecteur=SEL_BOUTONS_ACTION):
+                         selecteur=None):
     try:
-        bouton = pr.locator(selecteur).filter(has_text=re.compile(motif, re.I)).first
-        bouton.wait_for(state="visible", timeout=timeout)
-        try:
-            bouton.scroll_into_view_if_needed()
-        except Exception:
-            pass
-        bouton.click(timeout=timeout)
+        ok = bool(pr.evaluate("(m) => bot.clickByText(m, true)", motif))
+    except Exception:
+        ok = False
+    if ok:
         log(f"Bouton '{description}' cliqué.")
-        return True
-    except Exception as erreur:
-        if not silencieux:
-            log(f"Impossible de cliquer sur '{description}' : {str(erreur)[:80]}")
-        return False
+    elif not silencieux:
+        log(f"Impossible de cliquer sur '{description}'.")
+    return ok
+
 
 def cliquer_tache_suivante(pr):
     if not cliquer_bouton_texte(pr, r"t[âa]che suivante", "Tâche suivante", timeout=3000, silencieux=True):
@@ -855,30 +723,25 @@ def cliquer_tache_suivante(pr):
         lambda: not bouton_visible(pr, r"t[âa]che suivante")
         and (bouton_visible(pr, r"\b(commencer|continuer)\b")
              or not panneau_visible(pr)
-             or pr.locator("#app button.trow:visible").count() > 0),
+             or pr.evaluate("() => document.querySelectorAll('#app button.trow').length") > 0),
         timeout=2.5,
     )
     return True
+
 
 def tache_deja_prise(pr):
     texte = lire_texte(pr, ".ov")
     return any(m in texte for m in TEXTES_DEJA_PRISE)
 
+
 def cliquer_commencer(pr):
     debut = time.time()
-    try:
-        bouton = pr.locator(SEL_BOUTONS_ACTION).filter(has_text=re.compile(r"\bcommencer\b", re.I)).first
-        bouton.wait_for(state="visible", timeout=TIMEOUT_CHARGEMENT)
-        attendre_condition(
-            lambda: bouton.is_enabled() and bouton.get_attribute("aria-disabled") != "true",
-            timeout=12.0, intervalle=0.05,
-        )
-    except Exception:
-        pass
+    attendre_condition(lambda: bouton_visible(pr, r"\bcommencer\b"), timeout=TIMEOUT_CHARGEMENT / 1000.0)
     reste = DELAI_AVANT_COMMENCER - (time.time() - debut)
     if reste > 0:
         time.sleep(reste * max(FACTEUR_VITESSE, 0.4))
     return cliquer_bouton_texte(pr, r"\bcommencer\b", "Commencer")
+
 
 JS_BANNIERE_CONTINUER = r"""() => {
     const norm = s => (s || '').replace(/’/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
@@ -910,12 +773,13 @@ JS_BANNIERE_CONTINUER = r"""() => {
     return { found: true, cardText: meilleur.texte.slice(0, 300) };
 }"""
 
+
 def cliquer_continuer_en_cours(pr):
     try:
         info = pr.evaluate(JS_BANNIERE_CONTINUER)
     except Exception:
         info = {"found": False, "cardText": ""}
-    if not info.get("found"):
+    if not info or not info.get("found"):
         return False
 
     carte = info.get("cardText", "")
@@ -924,36 +788,19 @@ def cliquer_continuer_en_cours(pr):
         return "ignore"
 
     try:
-        cible = pr.locator('[data-bot-continuer="1"]').first
-        try:
-            cible.scroll_into_view_if_needed(timeout=2000)
-        except Exception:
-            pass
-        cible.click(timeout=3000)
-        log("Bouton 'Continuer' (tâche en cours) cliqué.")
-        return True
-    except Exception:
-        pass
-    try:
-        if pr.evaluate("() => { const e = document.querySelector('[data-bot-continuer]'); if (e) { e.click(); return true; } return false; }"):
-            log("Bouton 'Continuer' (tâche en cours) cliqué (JS).")
+        if pr.evaluate("() => { const e = document.querySelector('[data-bot-continuer]'); if (e) { e.scrollIntoView({block:'center'}); e.click(); return true; } return false; }"):
+            log("Bouton 'Continuer' (tâche en cours) cliqué.")
             return True
     except Exception:
         pass
     return False
 
+
 def _cliquer_texte(pr, motif, description):
     if cliquer_bouton_texte(pr, motif, description, timeout=2000, silencieux=True):
         return True
-    try:
-        el = pr.get_by_text(re.compile(motif, re.I)).first
-        if el.count() > 0 and el.is_visible():
-            el.click(timeout=2000)
-            log(f"'{description}' cliqué.")
-            return True
-    except Exception:
-        pass
     return False
+
 
 def annuler_tache(pr):
     motif_oui = r"^\s*oui,?\s*annuler\s*$"
@@ -971,6 +818,7 @@ def annuler_tache(pr):
     log("Tâche annulée.")
     return True
 
+
 JS_COPIER = r"""(texte) => {
     const ov = document.querySelector('.ov');
     const marques = /(cop(y|ier|iar|ié)|salin|clipboard|duplicate)/i;
@@ -983,7 +831,6 @@ JS_COPIER = r"""(texte) => {
     ].join(' ');
 
     if (ov) {
-        // 1. bouton dont l'attribut, la classe ou le libellé évoque la copie
         for (const el of ov.querySelectorAll('button, [role="button"], a, span, svg, i')) {
             if (marques.test(attributs(el)) || el.hasAttribute('data-copy')) {
                 const cible = el.closest('button, [role="button"], a') || el;
@@ -991,7 +838,6 @@ JS_COPIER = r"""(texte) => {
                 return 'icone';
             }
         }
-        // 2. bouton collé au bloc de commentaire
         for (const el of ov.querySelectorAll('[class*="quote"], [class*="code"], code, [class*="comment"], blockquote')) {
             const t = (el.innerText || '').trim();
             if (!t || t.length > 400) continue;
@@ -1003,7 +849,6 @@ JS_COPIER = r"""(texte) => {
             }
         }
     }
-    // 3. copie forcée
     const ta = document.createElement('textarea');
     ta.value = texte;
     ta.style.position = 'fixed';
@@ -1017,6 +862,7 @@ JS_COPIER = r"""(texte) => {
     return ok ? 'forcee' : 'echec';
 }"""
 
+
 def copier_commentaire(pr, texte):
     if not texte:
         return False
@@ -1027,52 +873,41 @@ def copier_commentaire(pr, texte):
     if res == "echec":
         log("Copie du commentaire impossible.")
         return False
+    try:
+        Bridge.clipboard(texte)
+    except Exception:
+        pass
     log(f"Commentaire copié ({res}).")
     return True
+
 
 # ==================================================
 # LECTURE D'ÉCRAN ANDROID
 # ==================================================
 def ui_dump(toutes=False):
-    chemin = "/data/local/tmp/ui_prsocial.xml"
-    options = ["--windows ", ""] if not toutes else ["--windows ", "", "--compressed ", ""]
-    for option in options:
-        _, xml = adb(
-            "shell",
-            f"rm -f {chemin}; uiautomator dump {option}{chemin} >/dev/null 2>&1; cat {chemin} 2>/dev/null",
-            serial=_ADB_SERIAL, timeout=9,
-        )
-        if "<hierarchy" in xml:
-            return xml
-    return ""
+    try:
+        return str(Bridge.dump())
+    except Exception:
+        return ""
+
 
 def noeuds_detail(xml):
-    res = []
-    for n in re.findall(r"<node [^>]*>", xml):
-        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n)
-        if not b:
-            continue
-        x1, y1, x2, y2 = map(int, b.groups())
-        if x2 <= x1 or y2 <= y1:
-            continue
+    if not xml:
+        return []
+    try:
+        brut = _json.loads(xml)
+    except Exception:
+        return []
+    if not isinstance(brut, list):
+        return []
+    for e in brut:
+        for k in ("txt", "desc", "resid", "pkg", "cls"):
+            e[k] = norm(e.get(k) or "")
+    return brut
 
-        def attr(nom):
-            m = re.search(rf'\s{nom}="([^"]*)"', n)
-            return html.unescape(m.group(1)) if m else ""
-
-        res.append({
-            "x1": x1, "y1": y1, "x2": x2, "y2": y2,
-            "txt": norm(attr("text")), "desc": norm(attr("content-desc")),
-            "resid": attr("resource-id").lower(), "pkg": attr("package").lower(),
-            "cls": attr("class").lower(),
-            "selected": attr("selected").lower() == "true",
-            "checked": attr("checked").lower() == "true",
-            "clickable": attr("clickable").lower() == "true",
-            "cx": (x1 + x2) // 2, "cy": (y1 + y2) // 2,
-        })
-    return res
 
 RE_COMPTEUR_FIN = re.compile(r"[\s,.:;|·-]*\d[\d\s., ]*(?:k|m|md|mil)?\s*$")
+
 
 def _etat_like_label(label):
     if not label or len(label) > 40:
@@ -1087,7 +922,9 @@ def _etat_like_label(label):
         return "aimer"
     return None
 
+
 RE_SUIVRE_PREFIXE = re.compile(r"^(suivre|follow|s'abonner)\b")
+
 
 def _etat_follow_label(label, bouton, id_follow):
     if not label or len(label) > 25 or re.search(r"\d", label):
@@ -1100,21 +937,23 @@ def _etat_follow_label(label, bouton, id_follow):
         return "suivre"
     return None
 
+
 def _est_element_instagram(e):
     if e.get("pkg") and e["pkg"] != PAQUET_INSTAGRAM:
         return False
     return e["cy"] > 0
 
-_TAILLE_ECRAN = None
 
 def taille_ecran():
     global _TAILLE_ECRAN
     if _TAILLE_ECRAN:
         return _TAILLE_ECRAN
-    ok, sortie = adb("shell", "wm", "size", serial=_ADB_SERIAL)
-    m = re.findall(r"(\d+)x(\d+)", sortie) if ok else []
-    _TAILLE_ECRAN = tuple(map(int, m[-1])) if m else (1080, 2400)
+    try:
+        _TAILLE_ECRAN = (int(Bridge.screenWidth()), int(Bridge.screenHeight()))
+    except Exception:
+        _TAILLE_ECRAN = (1080, 2400)
     return _TAILLE_ECRAN
+
 
 def zone_instagram(ns):
     larg, haut = taille_ecran()
@@ -1129,6 +968,7 @@ def zone_instagram(ns):
     if not zone:
         return (0, 0, larg, haut)
     return (max(0, zone[0]), max(0, zone[1]), min(larg, zone[2]), min(haut, zone[3]))
+
 
 def detecter_follow(ns):
     cands = []
@@ -1149,6 +989,7 @@ def detecter_follow(ns):
     cands.sort()
     y, x, etat = cands[0]
     return etat, (x, y)
+
 
 def detecter_like(ns):
     cands = []
@@ -1186,6 +1027,7 @@ def detecter_like(ns):
     _, _, y, x, etat = cands[0]
     return etat, (x, y)
 
+
 def detecter_enregistrer(ns):
     for e in ns:
         if not _est_element_instagram(e):
@@ -1199,6 +1041,7 @@ def detecter_enregistrer(ns):
                 return "enregistrer", (e["cx"], e["cy"])
     return None, None
 
+
 def bouton_message_present(ns):
     _, haut = taille_ecran()
     for e in ns:
@@ -1208,6 +1051,7 @@ def bouton_message_present(ns):
             if label in ("message", "envoyer un message", "message direct"):
                 return True
     return False
+
 
 def feuille_commentaires_ouverte(ns):
     _, haut = taille_ecran()
@@ -1222,6 +1066,7 @@ def feuille_commentaires_ouverte(ns):
             champ = True
     return titre and champ
 
+
 def champ_commentaire(ns):
     for e in ns:
         if not _est_element_instagram(e):
@@ -1231,6 +1076,7 @@ def champ_commentaire(ns):
                 return (e["cx"], e["cy"])
     return None
 
+
 def bouton_publier_commentaire(ns):
     for e in ns:
         if not _est_element_instagram(e):
@@ -1239,6 +1085,7 @@ def bouton_publier_commentaire(ns):
             if label in ("publier", "post", "envoyer", "send"):
                 return (e["cx"], e["cy"])
     return None
+
 
 def media_visible(ns):
     larg, haut = taille_ecran()
@@ -1256,60 +1103,33 @@ def media_visible(ns):
             return True
     return False
 
+
 def remonter_haut(ns):
     zx1, zy1, zx2, zy2 = zone_instagram(ns)
     cx, h = (zx1 + zx2) // 2, zy2 - zy1
-    adb("shell", "input", "swipe", str(cx), str(zy1 + int(h * 0.35)),
-        str(cx), str(zy1 + int(h * 0.75)), "180", serial=_ADB_SERIAL)
+    try:
+        Bridge.swipe(cx, zy1 + int(h * 0.35), cx, zy1 + int(h * 0.75), 180)
+    except Exception:
+        pass
 
-_AIDE_PERMISSION_AFFICHEE = False
 
 def appuyer(x, y, methode=0):
     global _AIDE_PERMISSION_AFFICHEE
-    x, y = int(x), int(y)
-    if methode == 1:
-        args = ("shell", "input", "swipe", str(x), str(y), str(x), str(y), "80")
-    elif methode == 2:
-        args = ("shell", "input", "touchscreen", "tap", str(x), str(y))
-    else:
-        args = ("shell", "input", "tap", str(x), str(y))
-    ok, sortie = adb(*args, serial=_ADB_SERIAL)
-    if (not ok) or re.search(r"exception|permission|denied|inject", sortie, re.I):
-        log(f"Appui ADB refusé : {sortie[:100]}")
-        if not _AIDE_PERMISSION_AFFICHEE:
-            _AIDE_PERMISSION_AFFICHEE = True
-            log("Xiaomi/Redmi/POCO : Options développeurs > active 'Débogage USB (paramètres de sécurité)'.")
-        return False
-    return True
+    try:
+        ok = bool(Bridge.tap(int(x), int(y), methode))
+    except Exception:
+        ok = False
+    if not ok and not _AIDE_PERMISSION_AFFICHEE:
+        _AIDE_PERMISSION_AFFICHEE = True
+        log("Appui refusé : vérifie que le service d'accessibilité PR Bot est actif.")
+    return ok
 
-def _cmd_appui(x, y, methode=0):
-    x, y = int(x), int(y)
-    if methode == 1:
-        return f"input swipe {x} {y} {x} {y} 80"
-    if methode == 2:
-        return f"input touchscreen tap {x} {y}"
-    return f"input tap {x} {y}"
 
-RE_NOMBRE = re.compile(r"^(\d[\d\s., ]*)$")
+def agir_et_lire(commande, delai=0.4):
+    return ""
 
-def lire_compteur_like(ns, pos_like):
-    if not pos_like:
-        return None
-    hx, hy = pos_like
-    meilleur = None
-    for e in ns:
-        if e.get("pkg") != PAQUET_INSTAGRAM:
-            continue
-        m = RE_NOMBRE.match(e["txt"] or e["desc"] or "")
-        if not m or abs(e["cy"] - hy) > 60 or not (hx < e["cx"] <= hx + 220):
-            continue
-        chiffres = re.sub(r"\D", "", m.group(1))
-        if chiffres and (meilleur is None or e["cx"] - hx < meilleur[0]):
-            meilleur = (e["cx"] - hx, int(chiffres))
-    return meilleur[1] if meilleur else None
 
 def obstacles_fenetres(force=False):
-    """Fenêtres flottantes posées sur l'écran. Mise en cache : coûteuse à lire."""
     global _OBSTACLES, _TACHES_DEPUIS_OBSTACLES
     if _OBSTACLES is not None and not force and _TACHES_DEPUIS_OBSTACLES < RAFRAICHIR_OBSTACLES:
         _TACHES_DEPUIS_OBSTACLES += 1
@@ -1332,9 +1152,11 @@ def obstacles_fenetres(force=False):
     _TACHES_DEPUIS_OBSTACLES = 0
     return _OBSTACLES
 
+
 def _hors_obstacles(x, y, obstacles, marge=30):
     return not any(ox1 - marge <= x <= ox2 + marge and oy1 - marge <= y <= oy2 + marge
                    for ox1, oy1, ox2, oy2 in obstacles)
+
 
 def centre_media(ns, zone, href="", obstacles=(), decalage=0):
     x1, y1, x2, y2 = zone
@@ -1375,32 +1197,6 @@ def centre_media(ns, zone, href="", obstacles=(), decalage=0):
             return x, y
     return points[0]
 
-def _cmd_double_appui(zone, point=None):
-    if point:
-        x, y = point
-    else:
-        x1, y1, x2, y2 = zone
-        x, y = (x1 + x2) // 2, y1 + int((y2 - y1) * 0.40)
-    delai = random.randint(90, 140)
-    return f"input tap {int(x)} {int(y)} & sleep 0.{delai:03d}; input tap {int(x)} {int(y)}; wait"
-
-def agir_et_lire(commande, delai=0.4):
-    global _AIDE_PERMISSION_AFFICHEE
-    chemin = "/data/local/tmp/ui_prsocial.xml"
-    _, sortie = adb(
-        "shell",
-        f"{commande}; sleep {delai}; rm -f {chemin}; uiautomator dump {chemin} >/dev/null 2>&1; "
-        f"echo __XML__; cat {chemin} 2>/dev/null",
-        serial=_ADB_SERIAL, timeout=20,
-    )
-    avant, _, xml = sortie.partition("__XML__")
-    if re.search(r"exception|permission|denied|inject", avant, re.I):
-        log(f"Appui ADB refusé : {avant.strip()[:100]}")
-        if not _AIDE_PERMISSION_AFFICHEE:
-            _AIDE_PERMISSION_AFFICHEE = True
-            log("Xiaomi/Redmi/POCO : Options développeurs > active 'Débogage USB (paramètres de sécurité)'.")
-        return ""
-    return xml if "<hierarchy" in xml else ""
 
 def lire_ecran(essais=3):
     for _ in range(essais):
@@ -1417,6 +1213,7 @@ def lire_ecran(essais=3):
         time.sleep(0.18)
     return "", []
 
+
 def fermer_popups_app(ns):
     for e in ns:
         if not (e["clickable"] or "button" in e["cls"]):
@@ -1428,6 +1225,7 @@ def fermer_popups_app(ns):
                 return True
     return False
 
+
 def resume_boutons(ns, maximum=12):
     vus = []
     for e in ns:
@@ -1436,8 +1234,8 @@ def resume_boutons(ns, maximum=12):
             vus.append(lbl[:30])
     return " | ".join(vus[:maximum]) if vus else "(aucun bouton lu)"
 
+
 def ecran_bloque(ns):
-    """Les messages longs sont fiables ; les courts ne comptent que sur des libellés brefs."""
     for e in ns:
         for label in (e["txt"], e["desc"]):
             if not label:
@@ -1448,13 +1246,15 @@ def ecran_bloque(ns):
                 return True
     return False
 
+
 def sauver_debug_ui(xml, ns):
     try:
         if xml:
-            chemin = os.path.expanduser("~/prsocial_debug_ui.xml")
+            chemin = os.path.join(DOSSIER_DONNEES, "prsocial_debug_ui.json")
+            os.makedirs(DOSSIER_DONNEES, exist_ok=True)
             with open(chemin, "w", encoding="utf-8") as f:
                 f.write(xml)
-            log(f"Dernier écran sauvegardé pour diagnostic : {chemin}")
+            log(f"Dernier écran sauvegardé : {chemin}")
         vus = []
         for e in ns:
             lbl = e["txt"] or e["desc"]
@@ -1465,27 +1265,31 @@ def sauver_debug_ui(xml, ns):
     except Exception:
         pass
 
+
 def ouvrir_lien_app(href, pseudo=None):
     cibles = []
-    if pseudo and "/p/" not in href and "/reel/" not in href and "/tv/" not in href \
-            and "/stories/" not in href:
+    if pseudo and not any(s in href for s in ("/p/", "/reel/", "/tv/", "/stories/")):
         cibles.append(f"instagram://user?username={pseudo}")
     cibles.append(href)
     for cible in cibles:
-        ok, sortie = adb(
-            "shell", "am", "start", "-a", "android.intent.action.VIEW",
-            "-d", f"'{cible}'", "-p", PAQUET_INSTAGRAM, serial=_ADB_SERIAL,
-        )
-        if ok and "error" not in sortie.lower() and "unable" not in sortie.lower():
-            return True
+        try:
+            if Bridge.openUrl(cible, PAQUET_INSTAGRAM):
+                return True
+        except Exception:
+            continue
     return False
+
 
 def instagram_au_premier_plan(ns):
     return any(e.get("pkg") == PAQUET_INSTAGRAM for e in ns)
 
+
 def lancer_instagram_secours():
-    adb("shell", "monkey", "-p", PAQUET_INSTAGRAM, "-c", "android.intent.category.LAUNCHER", "1",
-        serial=_ADB_SERIAL)
+    try:
+        Bridge.launch(PAQUET_INSTAGRAM)
+    except Exception:
+        pass
+
 
 # ==================================================
 # ACTIONS DANS L'APPLI
@@ -1538,6 +1342,7 @@ def _preparer_ecran(href, pseudo):
         return xml, ns
     return None
 
+
 def action_follow(href, pseudo, ns):
     clics = 0
     t_clic = 0.0
@@ -1546,8 +1351,6 @@ def action_follow(href, pseudo, ns):
     fin = time.time() + DELAI_MAX_ACTION_APP
     while time.time() < fin:
         etat, pos = detecter_follow(ns)
-        # Le bouton "Message" existe aussi sur les profils non suivis : il ne vaut
-        # confirmation qu'après un appui sur "Suivre", sinon on conclurait "déjà" à tort.
         if etat is None and clics and bouton_message_present(ns):
             etat = "suivi"
         if etat == "suivi":
@@ -1558,10 +1361,12 @@ def action_follow(href, pseudo, ns):
                 continue
             clics += 1
             log(f"Appui sur 'Suivre' ({clics}/3), vérification...")
-            xml = agir_et_lire(_cmd_appui(*pos, methode=(clics - 1) % 3), 0.4)
+            appuyer(pos[0], pos[1], (clics - 1) % 3)
+            time.sleep(0.4)
             t_clic = time.time()
-            if xml:
-                ns = noeuds_detail(xml)
+            xml, ns = lire_ecran(essais=2)
+            if not ns:
+                return "echec"
             continue
         ecoule = time.time() - t_clic
         if etat is None and clics == 0:
@@ -1582,6 +1387,7 @@ def action_follow(href, pseudo, ns):
     if etat in ("suivi", "suivre") or (clics and bouton_message_present(ns)):
         return "ok"
     return "echec"
+
 
 def action_like(href, ns, etat_initial, pos_initiale):
     if etat_initial == "aime":
@@ -1604,13 +1410,11 @@ def action_like(href, ns, etat_initial, pos_initiale):
             break
         tentatives += 1
         log(f"Double-appui sur la publication ({tentatives}/2) en {point}...")
-        xml = agir_et_lire(_cmd_double_appui(zone, point), 0.45)
+        appuyer(point[0], point[1], 3)
+        time.sleep(0.45)
         fin = time.time() + ATTENTE_APRES_ACTION
         etat, pos = None, pos_initiale
         while time.time() < fin:
-            if xml:
-                ns = noeuds_detail(xml)
-                xml = ""
             etat, pos = detecter_like(ns)
             compteur_apres = lire_compteur_like(ns, pos or pos_initiale)
             if etat == "aime" or (compteur_avant is not None and compteur_apres is not None
@@ -1631,9 +1435,9 @@ def action_like(href, ns, etat_initial, pos_initiale):
         return "ok"
     if pos:
         log("Double-appui non confirmé : appui unique sur le cœur...")
-        xml = agir_et_lire(_cmd_appui(*pos, methode=1), 0.45)
-        if xml:
-            ns = noeuds_detail(xml)
+        appuyer(pos[0], pos[1], 1)
+        time.sleep(0.45)
+        xml, ns = lire_ecran(essais=2)
         etat, _ = detecter_like(ns)
         if etat == "aime":
             log("J'aime confirmé (cœur).")
@@ -1644,14 +1448,14 @@ def action_like(href, ns, etat_initial, pos_initiale):
     log("J'aime non confirmé : la tâche sera abandonnée.")
     return "echec"
 
+
 def _texte_pour_saisie(texte):
     sans_accent = unicodedata.normalize("NFKD", texte).encode("ascii", "ignore").decode()
     sans_accent = re.sub(r"[\r\n]+", " ", sans_accent).strip()
-    sans_accent = re.sub(r"([()<>|;&*~`'\"$#])", r"\\\1", sans_accent)
-    return sans_accent.replace(" ", "%s")
+    return sans_accent
+
 
 def action_commentaire(href, texte, ns):
-    """Colle le commentaire copié depuis le panneau, puis envoie."""
     if not texte:
         return "echec"
     pos = champ_commentaire(ns)
@@ -1677,7 +1481,12 @@ def action_commentaire(href, texte, ns):
 
     appuyer(*pos)
     time.sleep(0.35)
-    adb("shell", "input", "keyevent", "279", serial=_ADB_SERIAL)   # KEYCODE_PASTE
+    try:
+        Bridge.clipboard(texte)
+    except Exception:
+        pass
+    time.sleep(0.15)
+    Bridge.key(279)   # KEYCODE_PASTE
     time.sleep(0.4)
     xml, ns = lire_ecran(essais=2)
     if not ns:
@@ -1685,8 +1494,10 @@ def action_commentaire(href, texte, ns):
 
     attendu = norm(texte)[:15]
     if not (attendu and attendu in norm(" ".join(e["txt"] for e in ns))):
-        log("Collage non lu : saisie directe du commentaire...")
-        adb("shell", "input", "text", _texte_pour_saisie(texte), serial=_ADB_SERIAL)
+        log("Collage non lu : nouvelle tentative de saisie...")
+        Bridge.clipboard(_texte_pour_saisie(texte))
+        time.sleep(0.2)
+        Bridge.key(279)
         time.sleep(0.35)
         xml, ns = lire_ecran(essais=2)
         if not ns:
@@ -1696,7 +1507,7 @@ def action_commentaire(href, texte, ns):
     if pos_publier:
         appuyer(*pos_publier)
     else:
-        adb("shell", "input", "keyevent", "KEYCODE_ENTER", serial=_ADB_SERIAL)
+        Bridge.key(66)   # KEYCODE_ENTER
     time.sleep(0.6)
     xml, ns = lire_ecran(essais=2)
     if attendu and attendu in norm(" ".join(e["txt"] for e in ns)):
@@ -1704,6 +1515,7 @@ def action_commentaire(href, texte, ns):
     else:
         log("Commentaire envoyé.")
     return "ok"
+
 
 def action_enregistrer(href, ns):
     etat, pos = detecter_enregistrer(ns)
@@ -1720,6 +1532,7 @@ def action_enregistrer(href, ns):
     log("Enregistrement non confirmé.")
     return "echec"
 
+
 def action_vue(href, duree, ns):
     duree = min(max(int(duree or 0), 2), 60)
     if not media_visible(ns):
@@ -1731,6 +1544,7 @@ def action_vue(href, duree, ns):
     log(f"Visionnage demandé : {duree} s...")
     time.sleep(max(2, duree * 0.85))
     return "ok"
+
 
 def action_repost(href, ns):
     pos_partage = None
@@ -1755,8 +1569,9 @@ def action_repost(href, ns):
             log("Repost effectué.")
             return "ok"
     log("Option 'Republier' absente : on referme le partage.")
-    adb("shell", "input", "keyevent", "KEYCODE_BACK", serial=_ADB_SERIAL)
+    Bridge.key(4)   # KEYCODE_BACK
     return "echec"
+
 
 def executer_action_app(href, action, texte="", duree=0, preuve=False):
     global _DERNIERE_PREUVE
@@ -1800,153 +1615,11 @@ def executer_action_app(href, action, texte="", duree=0, preuve=False):
         noter_action()
     return resultat
 
-# ==================================================
-# INSTAGRAM WEB (repli)
-# ==================================================
-JS_FERMER_BANDEAUX = r"""() => {
-    const re = /^(refuser|decline|pas maintenant|not now|plus tard|fermer|close)$/i;
-    for (const el of document.querySelectorAll('button, div[role="button"]')) {
-        const st = window.getComputedStyle(el);
-        const r = el.getBoundingClientRect();
-        if (st.display === 'none' || st.visibility === 'hidden' || r.width === 0) continue;
-        const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
-        if (re.test(txt)) { el.click(); return true; }
-    }
-    return false;
-}"""
-
-def fermer_bandeaux_instagram(insta):
-    try:
-        insta.evaluate(JS_FERMER_BANDEAUX)
-    except Exception:
-        pass
-
-JS_ETAT_WEB = r"""(params) => {
-    const isVis = (el) => {
-        if (!el) return false;
-        const st = window.getComputedStyle(el);
-        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) return false;
-        const r = el.getBoundingClientRect();
-        return r.width > 0 && r.height > 0;
-    };
-    const norm = s => (s || '').replace(/’/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
-    const body = norm(document.body ? document.body.innerText : '');
-    for (const msg of params.blocage) {
-        if (body.includes(msg)) return { status: 'bloque' };
-    }
-    // Messages courts : on ne les accepte que sur des libellés brefs,
-    // sinon une légende contenant "try again later" arrête tout.
-    const courts = [];
-    for (const el of document.querySelectorAll('button, [role="button"], span, div')) {
-        if (!isVis(el)) continue;
-        const t = norm(el.innerText);
-        if (!t || t.length > 70) continue;
-        courts.push(t);
-        if (courts.length > 400) break;
-    }
-    for (const msg of params.blocageCourts) {
-        if (courts.some(c => c.includes(msg))) return { status: 'bloque' };
-    }
-    const cible = (el) => {
-        try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
-        const r = el.getBoundingClientRect();
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    };
-    let followState = null, likeState = null, followPos = null, likePos = null;
-    if (params.besoinFollow) {
-        for (const b of document.querySelectorAll('button, div[role="button"], a[role="button"]')) {
-            if (!isVis(b)) continue;
-            const txt = norm(b.innerText);
-            if (params.suivre.includes(txt)) { followState = 'suivre'; followPos = cible(b); break; }
-            if (params.dejaSuivi.includes(txt)) { followState = 'suivi'; break; }
-        }
-    }
-    if (params.besoinLike) {
-        const cands = [];
-        for (const svg of document.querySelectorAll('svg[aria-label]')) {
-            const rect = svg.getBoundingClientRect();
-            if (rect.width < 18 || rect.height < 18) continue;
-            const label = norm(svg.getAttribute('aria-label'));
-            if (params.aimer.includes(label) || params.dejaAime.includes(label)) {
-                const clickable = svg.closest('button, [role="button"]') || svg.parentElement;
-                if (isVis(clickable)) cands.push({ top: rect.top, label, clickable });
-            }
-        }
-        cands.sort((a, b) => a.top - b.top);
-        if (cands.length) {
-            const c = cands[0];
-            if (params.dejaAime.includes(c.label)) likeState = 'aime';
-            else { likeState = 'aimer'; likePos = cible(c.clickable); }
-        }
-    }
-    return { status: 'ok', followState, likeState, followPos, likePos };
-}"""
-
-def executer_action_web(insta, action, texte="", duree=0):
-    besoin_follow = (action == "follow")
-    besoin_like = (action == "like")
-    log(f"Action Instagram Web : {action}...")
-    fermer_bandeaux_instagram(insta)
-
-    if action in ("vue", "story"):
-        time.sleep(max(2, (duree or 5) * 0.85))
-        return "ok"
-
-    if action == "comment" and texte:
-        try:
-            boite = insta.locator('textarea[aria-label], textarea').first
-            boite.click(timeout=5000)
-            boite.fill(texte)
-            insta.keyboard.press("Enter")
-            time.sleep(0.7)
-            return "ok"
-        except Exception:
-            return "echec"
-
-    clics_follow = clics_like = 0
-    for _ in range(16):
-        try:
-            if "/accounts/login" in insta.url.lower():
-                return "login"
-            res = insta.evaluate(JS_ETAT_WEB, {
-                "blocage": list(MESSAGES_BLOCAGE),
-                "blocageCourts": list(MESSAGES_BLOCAGE_COURTS),
-                "besoinFollow": besoin_follow, "besoinLike": besoin_like,
-                "suivre": list(TEXTES_SUIVRE), "dejaSuivi": list(TEXTES_DEJA_SUIVI),
-                "aimer": list(TEXTES_AIMER), "dejaAime": list(TEXTES_DEJA_AIME),
-            })
-            if res.get("status") == "bloque":
-                return "bloque"
-            clique = False
-            if besoin_follow and res.get("followState") == "suivre" and clics_follow < 3:
-                pos = res.get("followPos")
-                if pos:
-                    insta.mouse.click(pos["x"], pos["y"])
-                    clics_follow += 1
-                    clique = True
-            if besoin_like and res.get("likeState") == "aimer" and clics_like < 2:
-                pos = res.get("likePos")
-                if pos:
-                    insta.mouse.click(pos["x"], pos["y"])
-                    clics_like += 1
-                    clique = True
-            if clique:
-                time.sleep(0.7)
-                continue
-            ok_follow = (not besoin_follow) or res.get("followState") == "suivi"
-            ok_like = (not besoin_like) or res.get("likeState") == "aime"
-            if ok_follow and ok_like:
-                return "ok" if (clics_follow or clics_like) else "deja"
-        except Exception:
-            pass
-        time.sleep(0.4)
-    return "echec"
 
 # ==================================================
 # PREUVE ET VÉRIFICATION
 # ==================================================
 def assurer_preuve(demandee):
-    """Ne capture que si la consigne demande une preuve, et une seule fois."""
     global _DERNIERE_PREUVE
     if not demandee or not PREUVES_ACTIVES:
         return True
@@ -1957,48 +1630,35 @@ def assurer_preuve(demandee):
         else "Capture de preuve impossible.")
     return bool(_DERNIERE_PREUVE)
 
+
 def joindre_preuve(pr, chemin):
-    if not chemin:
+    if not chemin or not os.path.isfile(chemin):
         return False
-    candidats = []
-    local = _copier_preuve_locale(chemin)
-    if local:
-        candidats.append(local)
-    candidats.append(chemin)
-    candidats.append(chemin.replace(DOSSIER_PREUVES, "/storage/emulated/0/Pictures/PRSocial"))
     try:
-        entree = pr.locator(".ov input[type=file], input[type=file]").first
-        if not entree.count():
-            return False
-        for essai in candidats:
-            try:
-                entree.set_input_files(essai, timeout=8000)
-            except Exception:
-                continue
-            time.sleep(0.5)
-            try:
-                if pr.evaluate("""() => {
-                    const i = document.querySelector('.ov input[type=file], input[type=file]');
-                    return !!(i && i.files && i.files.length);
-                }"""):
-                    log("Capture d'écran jointe à la tâche.")
-                    return True
-            except Exception:
-                pass
-        return False
+        Bridge.setPendingFile(chemin)
     except Exception:
         return False
+    if not pr.evaluate("() => bot.clickFileInput()"):
+        return False
+    time.sleep(0.7)
+    try:
+        if int(pr.evaluate("() => bot.fileCount()") or 0) > 0:
+            log("Capture d'écran jointe à la tâche.")
+            return True
+    except Exception:
+        pass
+    return False
+
 
 def retour_chrome():
-    adb("shell", "am", "start", "-n", f"{PAQUET_CHROME}/com.google.android.apps.chrome.Main",
-        serial=_ADB_SERIAL)
+    PR.bring_to_front()
     pause(0.3, 0.5)
+
 
 def revenir_sur_prsocial(pr):
     retour_chrome()
-    devant(pr)
-    attendre_condition(lambda: pr.evaluate("document.visibilityState") == "visible",
-                       timeout=3.5, intervalle=0.12)
+    attendre_condition(lambda: Bridge.isForeground(), timeout=4.0, intervalle=0.1)
+
 
 def etat_prsocial(pr):
     if bouton_visible(pr, r"t[âa]che suivante"):
@@ -2010,6 +1670,7 @@ def etat_prsocial(pr):
     if bouton_visible(pr, r"^\s*continuer\s*$"):
         return "banniere"
     return None
+
 
 def verifier_tache(pr, preuve=False):
     clics_verifier = 0
@@ -2064,12 +1725,10 @@ def verifier_tache(pr, preuve=False):
                                    timeout=2.5)
                 continue
 
-        try:
-            pr.reload(wait_until="domcontentloaded", timeout=20000)
-        except Exception:
-            pass
-        time.sleep(0.5)
+        pr.reload()
+        time.sleep(0.6)
     return "echec"
+
 
 def reprendre_tache_en_cours(pr):
     for essai in range(4):
@@ -2099,30 +1758,17 @@ def reprendre_tache_en_cours(pr):
         return False
     return False
 
+
 # ==================================================
 # BOUCLE PRINCIPALE
 # ==================================================
-_ECHECS_EN_COURS = 0
-
-JS_LIGNES_TACHES = r"""() => {
-    const isVis = (el) => {
-        if (!el) return false;
-        const st = window.getComputedStyle(el);
-        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) return false;
-        const r = el.getBoundingClientRect();
-        return r.width > 0 && r.height > 0;
-    };
-    return Array.from(document.querySelectorAll('#app button.trow')).map((b, idx) => ({
-        idx, id: b.getAttribute('data-row') || '',
-        visible: isVis(b) && !b.disabled, text: (b.innerText || '').trim()
-    })).filter(x => x.visible && x.id);
-}"""
-
 def lignes_taches(pr):
     try:
-        return pr.evaluate(JS_LIGNES_TACHES)
+        res = pr.evaluate("() => bot.rows()")
+        return res if isinstance(res, list) else []
     except Exception:
         return []
+
 
 def tache_disponible(pr, ignorees):
     try:
@@ -2142,6 +1788,7 @@ def tache_disponible(pr, ignorees):
         pass
     return False
 
+
 def actualiser_jusqu_a_tache(pr, context, ignorees):
     debut = time.time()
     n = 0
@@ -2149,18 +1796,16 @@ def actualiser_jusqu_a_tache(pr, context, ignorees):
         n += 1
         try:
             devant(pr)
-            if "pr.social" in pr.url.lower():
-                pr.reload(wait_until="domcontentloaded", timeout=20000)
+            if "pr.social" in pr.url().lower():
+                pr.reload()
             else:
-                pr.goto(PRSOCIAL_URL, wait_until="domcontentloaded", timeout=20000)
+                pr.goto(PRSOCIAL_URL)
         except Exception as erreur:
             log(f"Actualisation impossible ({str(erreur)[:60]}) : réouverture de pr.social...")
-            nouvelle = ouvrir_prsocial(context)
-            if nouvelle is not None:
-                pr = nouvelle
+            pr = ouvrir_prsocial(context) or pr
 
         attendre_condition(
-            lambda: pr.locator("#app button.trow:visible").count() > 0
+            lambda: pr.evaluate("() => document.querySelectorAll('#app button.trow').length") > 0
             or bouton_visible(pr, r"^\s*continuer\s*$")
             or bouton_visible(pr, r"\b(commencer|v[ée]rifier|t[âa]che suivante)\b"),
             timeout=4.0, intervalle=0.15,
@@ -2178,13 +1823,12 @@ def actualiser_jusqu_a_tache(pr, context, ignorees):
                 log(f"Types en limite : encore {int(restant / 60)} min. Pause.")
                 pause_longue("Attente de fin de limite horaire", restant, restant + 20)
                 continue
-        if n % 10 == 0 and _ADB_SERIAL:
-            adb("shell", "input", "keyevent", "KEYCODE_WAKEUP", serial=_ADB_SERIAL)
         if n % 25 == 0:
             ignorees.clear()
             reprendre_banniere()
             log("Liste des tâches ignorées réinitialisée.")
         time.sleep(random.uniform(ACTUALISATION_MIN, ACTUALISATION_MAX))
+
 
 def ouvrir_mission(pr, ignorees):
     if bouton_visible(pr, r"t[âa]che suivante"):
@@ -2224,7 +1868,9 @@ def ouvrir_mission(pr, ignorees):
             ignorer_banniere()
             fermer_panneau(pr)
 
-    attendre_condition(lambda: pr.locator("#app button.trow:visible").count() > 0, timeout=1.0)
+    attendre_condition(
+        lambda: pr.evaluate("() => document.querySelectorAll('#app button.trow').length") > 0,
+        timeout=1.0)
 
     lignes = lignes_taches(pr)
     lignes.sort(key=lambda x: 0 if re.search(r"\b(continuer|en cours)\b", norm(x["text"])) else 1)
@@ -2255,9 +1901,9 @@ def ouvrir_mission(pr, ignorees):
             continue
 
         try:
-            ligne = pr.locator("#app button.trow").nth(item["idx"])
-            ligne.scroll_into_view_if_needed()
-            ligne.click(timeout=TIMEOUT_CHARGEMENT)
+            if not pr.evaluate("(i) => bot.clickRow(i)", item["idx"]):
+                ignorees.add(identifiant)
+                continue
         except Exception:
             ignorees.add(identifiant)
             continue
@@ -2313,6 +1959,7 @@ def ouvrir_mission(pr, ignorees):
 
     log("Aucune mission exploitable dans la liste.")
     return False
+
 
 def traiter_tache(pr, context, ignorees):
     global _ECHECS_EN_COURS
@@ -2373,7 +2020,6 @@ def traiter_tache(pr, context, ignorees):
     elif not panneau["liens"]:
         return echec_tache()
 
-    # La perte de place doit être vue AVANT de dépenser l'action.
     lu = attendre_panneau_ou_place(pr, timeout=6.0)
     if lu == "prise":
         log("Toutes les places sont déjà prises : tâche suivante.")
@@ -2397,7 +2043,7 @@ def traiter_tache(pr, context, ignorees):
         copier_commentaire(pr, panneau["commentaire"])
 
     actions_faites = set()
-    utilise_app = bool(_ADB_SERIAL and INSTAGRAM_VIA_APP)
+    utilise_app = True
     preuve_demandee = panneau["preuve"]
 
     for _ in range(6):
@@ -2412,7 +2058,6 @@ def traiter_tache(pr, context, ignorees):
             for a in restantes:
                 href, action = a["href"], a["action"]
 
-                # Relecture avant chaque geste : consigne, place et limite bougent.
                 frais = lire_panneau(pr)
                 if frais is not None:
                     panneau = frais
@@ -2433,25 +2078,11 @@ def traiter_tache(pr, context, ignorees):
                         actions_faites.add((href.lower(), action))
                         continue
 
-                if utilise_app:
-                    resultat = executer_action_app(
-                        href, action, panneau["commentaire"], a.get("duree", 0), preuve_demandee)
-                else:
-                    insta = ouvrir_page(context, href, "instagram.com")
-                    if insta is None:
-                        log("Impossible d'ouvrir Instagram.")
-                        return echec_tache()
-                    pause(0.7, 1.0)
-                    resultat = executer_action_web(insta, action,
-                                                   panneau["commentaire"], a.get("duree", 0))
-                    try:
-                        insta.close()
-                    except Exception:
-                        pass
+                resultat = executer_action_app(
+                    href, action, panneau["commentaire"], a.get("duree", 0), preuve_demandee)
 
                 if resultat in ("login", "bloque"):
-                    if utilise_app:
-                        retour_chrome()
+                    retour_chrome()
                     return resultat
 
                 if resultat == "deja":
@@ -2459,23 +2090,18 @@ def traiter_tache(pr, context, ignorees):
                         resultat = "ok"
                     else:
                         memoriser(href)
-                        if utilise_app:
-                            revenir_sur_prsocial(pr)
+                        revenir_sur_prsocial(pr)
                         abandonner(annuler=True)
                         return "ignore"
 
                 if resultat != "ok":
-                    if utilise_app:
-                        revenir_sur_prsocial(pr)
+                    revenir_sur_prsocial(pr)
                     return echec_tache()
 
                 actions_faites.add((href.lower(), action))
                 journal.append(f"{action} {href.split('instagram.com')[-1]}")
 
-            if utilise_app:
-                revenir_sur_prsocial(pr)
-            else:
-                devant(pr)
+            revenir_sur_prsocial(pr)
 
             panneau = lire_panneau(pr) or panneau
             preuve_demandee = preuve_demandee or panneau["preuve"]
@@ -2492,7 +2118,6 @@ def traiter_tache(pr, context, ignorees):
             if restantes:
                 continue
 
-        # Rien à faire de plus : soit une étape suivante, soit la vérification.
         if panneau["continuer"] and not panneau["verifier"]:
             cliquer_bouton_texte(pr, r"^\s*continuer\s*$", "Continuer (étape)")
             attendre_condition(lambda: panneau_visible(pr), timeout=4.0)
@@ -2522,38 +2147,34 @@ def traiter_tache(pr, context, ignorees):
 
     return echec_tache()
 
+
+def adb_vivant():
+    return True
+
+
 def reinitialiser(pr, context, ignorees):
     ignorees.clear()
     reprendre_banniere()
-    if not adb_vivant():
-        return None
     try:
         retour_chrome()
         devant(pr)
-        pr.reload(wait_until="domcontentloaded", timeout=20000)
+        pr.reload()
+        attendre_condition(
+            lambda: pr.evaluate("() => document.querySelectorAll('#app button.trow').length") > 0
+            or bouton_visible(pr, r"\b(commencer|continuer|v[ée]rifier)\b"),
+            timeout=8.0)
     except Exception:
         pr = ouvrir_prsocial(context) or pr
     return pr
 
-def adb_vivant():
-    if not _ADB_SERIAL:
-        return True
-    ok, sortie = adb("shell", "echo", "ok", serial=_ADB_SERIAL, timeout=8)
-    if ok and "ok" in sortie:
-        return True
-    log("ADB ne répond plus : tentative de reconnexion...")
-    adb("connect", _ADB_SERIAL, timeout=10)
-    adb("forward", "tcp:9222", "localabstract:chrome_devtools_remote", serial=_ADB_SERIAL)
-    ok, sortie = adb("shell", "echo", "ok", serial=_ADB_SERIAL, timeout=8)
-    return bool(ok and "ok" in sortie)
 
-def demarrer_bot(context, nombre_taches):
+def demarrer_bot(context=None, nombre_taches=0):
     pr = ouvrir_prsocial(context)
     if pr is None:
-        log("Impossible d'ouvrir PR.SOCIAL. Ouvre-le à la main dans Chrome puis relance.")
+        log("Impossible d'ouvrir PR.SOCIAL.")
         return
-    if "pr.social" not in pr.url.lower():
-        pr.goto(PRSOCIAL_URL, wait_until="domcontentloaded")
+    if "pr.social" not in pr.url().lower():
+        pr.goto(PRSOCIAL_URL)
         pause(0.8, 1.2)
 
     valides = 0
@@ -2575,9 +2196,7 @@ def demarrer_bot(context, nombre_taches):
             resultat = "echec"
             try:
                 retour_chrome()
-                nouvelle = ouvrir_prsocial(context)
-                if nouvelle is not None:
-                    pr = nouvelle
+                pr = ouvrir_prsocial(context) or pr
             except Exception:
                 pass
 
@@ -2604,7 +2223,7 @@ def demarrer_bot(context, nombre_taches):
                 log(f"{echecs} échecs d'affilée : réinitialisation {reinits}/{MAX_REINITIALISATIONS}...")
                 nouvelle = reinitialiser(pr, context, ignorees)
                 if nouvelle is None:
-                    log("ADB est déconnecté.")
+                    log("Le pont est cassé.")
                     break
                 pr = nouvelle
                 echecs = 0
@@ -2634,97 +2253,11 @@ def demarrer_bot(context, nombre_taches):
 
     log(f"Terminé ! Total de tâches validées : {valides}")
 
-# ==================================================
-# CONNEXION
-# ==================================================
-SEL_ELEMENTS = "input:not([type=hidden]):visible, textarea:visible, button:visible, a:visible, [role=button]:visible"
-
-def lister_elements(page):
-    loc = page.locator(SEL_ELEMENTS)
-    infos = []
-    for i in range(min(loc.count(), 40)):
-        try:
-            info = loc.nth(i).evaluate(
-                "e => ({tag: e.tagName.toLowerCase(), type: e.type || '', "
-                "ph: e.placeholder || e.getAttribute('aria-label') || e.name || '', "
-                "txt: ((e.innerText || e.value || '') + '').trim().slice(0, 40)})"
-            )
-        except Exception:
-            info = {"tag": "?", "type": "", "ph": "", "txt": ""}
-        infos.append(info)
-    return loc, infos
-
-def connexion_terminal(context):
-    import getpass
-    page = context.pages[0] if context.pages else context.new_page()
-    page.goto("https://pr.social", wait_until="domcontentloaded")
-    pause(1.5, 2.5)
-
-    print("\nCommandes : u URL | t N texte | p N | c N | s | r | f")
-    while True:
-        loc, infos = lister_elements(page)
-        print("\n" + "-" * 40)
-        print("Page :", page.url)
-        try:
-            apercu = re.sub(r"\s+", " ", page.locator("body").inner_text(timeout=3000))[:300]
-            print("Texte :", apercu)
-        except Exception:
-            pass
-        for i, e in enumerate(infos):
-            if e["tag"] in ("input", "textarea"):
-                print(f"[{i}] champ {e['type']} ({e['ph']})")
-            else:
-                print(f"[{i}] {e['tag']} : {e['txt']}")
-
-        try:
-            ligne = input("\n> ").strip()
-        except EOFError:
-            break
-        if not ligne:
-            continue
-        morceaux = ligne.split(maxsplit=2)
-        cmd = morceaux[0].lower()
-        try:
-            if cmd == "f":
-                log("Connexion enregistrée dans le profil.")
-                break
-            elif cmd == "r":
-                continue
-            elif cmd == "u" and len(morceaux) >= 2:
-                url = ligne.split(maxsplit=1)[1]
-                if not url.startswith("http"):
-                    url = "https://" + url
-                page.goto(url, wait_until="domcontentloaded", timeout=45000)
-            elif cmd == "t" and len(morceaux) >= 3:
-                loc.nth(int(morceaux[1])).fill(morceaux[2])
-            elif cmd == "p" and len(morceaux) >= 2:
-                loc.nth(int(morceaux[1])).fill(getpass.getpass("Mot de passe : "))
-            elif cmd == "c" and len(morceaux) >= 2:
-                loc.nth(int(morceaux[1])).click(timeout=8000)
-            elif cmd == "s":
-                chemin = "/mnt/dl/capture.png" if os.path.isdir("/mnt/dl") else os.path.expanduser("~/capture.png")
-                page.screenshot(path=chemin)
-                log(f"Capture enregistrée : {chemin}")
-            else:
-                print("Commande inconnue.")
-            pause(1.5, 2.0)
-        except Exception as erreur:
-            print("Erreur :", str(erreur)[:150])
 
 # ==================================================
 # DIAGNOSTIC
 # ==================================================
 def tester_instagram(url, cliquer=False):
-    global _ADB_SERIAL
-    wake_lock(True)
-    serial, _ = trouver_appareil_adb()
-    if not serial:
-        serial = connecter_adb_sans_fil()
-    if not serial:
-        log("ADB non connecté.")
-        return
-    _ADB_SERIAL = serial
-    log(f"Téléphone connecté : {serial}")
     if not verifier_injection():
         return
     info = analyser_lien_instagram(url)
@@ -2756,127 +2289,23 @@ def tester_instagram(url, cliquer=False):
         action = "follow" if nature == "profil" else "like"
         log(f"Résultat : {executer_action_app(href, action, preuve=True)}")
     else:
-        log("Lecture seule. Ajoute --test-clic pour cliquer.")
+        log("Lecture seule.")
+
 
 # ==================================================
-# ARGUMENTS
+# ENTRÉE
 # ==================================================
-def lire_arguments():
-    global TEST_INSTAGRAM, TEST_CLIC, INSTAGRAM_VIA_APP, MODE_NAVIGATION, NOMBRE_TACHES
-    global MODE_CONTINU, HEADLESS, CONNEXION, CONNEXION_TERMINAL, FACTEUR_VITESSE, PREUVES_ACTIVES, TYPES_ACTIFS
-    ap = argparse.ArgumentParser(description="Bot pr.social (Android)")
-    ap.add_argument("--mode", choices=["adb_local", "chromium"])
-    ap.add_argument("--taches", type=int)
-    ap.add_argument("--continu", action="store_true")
-    ap.add_argument("--vitesse", type=float)
-    ap.add_argument("--connexion", action="store_true")
-    ap.add_argument("--connexion-terminal", action="store_true")
-    ap.add_argument("--instagram-web", action="store_true")
-    ap.add_argument("--types", help="follow,like,comment,story,vue,save,repost")
-    ap.add_argument("--sans-preuve", action="store_true")
-    ap.add_argument("--test-instagram", metavar="URL")
-    ap.add_argument("--test-clic", action="store_true")
-    a = ap.parse_args()
-    if a.test_instagram:
-        TEST_INSTAGRAM = a.test_instagram
-        TEST_CLIC = a.test_clic
-    if a.instagram_web:
-        INSTAGRAM_VIA_APP = False
-    if a.mode:
-        MODE_NAVIGATION = a.mode
-    if a.taches:
-        NOMBRE_TACHES = a.taches
-        MODE_CONTINU = False
-    if a.continu:
-        MODE_CONTINU = True
-    if a.vitesse is not None:
-        FACTEUR_VITESSE = max(0.1, a.vitesse)
-    if a.connexion_terminal:
-        CONNEXION_TERMINAL = True
-    if a.connexion:
-        CONNEXION = True
-        HEADLESS = False
-    if a.sans_preuve:
-        PREUVES_ACTIVES = False
-    if a.types:
-        voulus = {t.strip().lower() for t in a.types.split(",") if t.strip()}
-        valides = voulus & {"follow", "like", "comment", "story", "vue", "save", "repost"}
-        if valides:
-            TYPES_ACTIFS = valides
-
 def main():
-    lire_arguments()
-    print("=" * 50)
-    print("  PR.SOCIAL - BOT PLAYWRIGHT 100% ANDROID")
-    print("=" * 50)
-
+    log("=" * 40)
+    log("  PR.SOCIAL - BOT APK")
+    log("=" * 40)
+    os.makedirs(DOSSIER_DONNEES, exist_ok=True)
     if TEST_INSTAGRAM:
-        try:
-            tester_instagram(TEST_INSTAGRAM, TEST_CLIC)
-        finally:
-            nettoyer_android()
+        tester_instagram(TEST_INSTAGRAM, TEST_CLIC)
         return
-
+    if not preparer_android():
+        return
     try:
-        if MODE_NAVIGATION == "adb_local":
-            if not preparer_android():
-                return
-            with sync_playwright() as p:
-                browser = None
-                for tentative in range(1, 4):
-                    try:
-                        browser = p.chromium.connect_over_cdp(CDP_URL)
-                        break
-                    except Exception as erreur:
-                        log(f"Connexion à Chrome impossible (essai {tentative}/3) : {str(erreur)[:80]}")
-                        time.sleep(2)
-                if browser is None:
-                    log("Vérifie que Chrome est ouvert sur le téléphone.")
-                    return
-                if not browser.contexts:
-                    log("Aucune session Chrome disponible.")
-                    return
-                log("Connexion locale à Chrome Android réussie.")
-                demarrer_bot(browser.contexts[0], NOMBRE_TACHES)
-
-        elif MODE_NAVIGATION == "chromium":
-            wake_lock(True)
-            os.makedirs(DOSSIER_PROFIL, exist_ok=True)
-            with sync_playwright() as p:
-                context = p.chromium.launch_persistent_context(
-                    user_data_dir=DOSSIER_PROFIL, headless=HEADLESS,
-                    viewport={"width": 390, "height": 844}, is_mobile=True,
-                    args=["--disable-dev-shm-usage", "--disable-gpu"],
-                    has_touch=True, locale="fr-FR", user_agent=USER_AGENT_MOBILE,
-                )
-                log("Chromium mobile autonome lancé.")
-                try:
-                    if CONNEXION_TERMINAL:
-                        connexion_terminal(context)
-                        return
-                    if CONNEXION:
-                        page = context.pages[0] if context.pages else context.new_page()
-                        page.goto("https://pr.social", wait_until="domcontentloaded")
-                        p2 = context.new_page()
-                        p2.goto("https://www.instagram.com/accounts/login/", wait_until="domcontentloaded")
-                        input("Connecte-toi puis appuie sur Entrée ici... ")
-                        log("Connexion enregistrée. Relance sans --connexion.")
-                        return
-                    demarrer_bot(context, NOMBRE_TACHES)
-                finally:
-                    context.close()
-        else:
-            log(f"MODE_NAVIGATION inconnu : {MODE_NAVIGATION}")
+        demarrer_bot(None, NOMBRE_TACHES)
     finally:
         nettoyer_android()
-
-if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        print("\nArrêt avec CTRL+C.")
-    except Exception:
-        import traceback
-        print("\nErreur inattendue :")
-        traceback.print_exc()
-        raise SystemExit(1)
