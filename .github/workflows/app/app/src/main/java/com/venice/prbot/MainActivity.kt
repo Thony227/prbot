@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
 import android.view.WindowManager
 import android.webkit.*
 import android.widget.Button
@@ -17,50 +18,80 @@ import java.io.File
 class MainActivity : android.app.Activity() {
 
     @Volatile var resumed = false
-    private lateinit var web: WebView
-    private lateinit var logView: TextView
+    private var web: WebView? = null
+    private var logView: TextView? = null
     private var thread: Thread? = null
-    private var pendingCallback: ValueCallback<Array<Uri>>? = null
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> rapport(e) }
+        try {
+            demarrer()
+        } catch (t: Throwable) {
+            rapport(t)
+        }
+    }
+
+    private fun rapport(t: Throwable) {
+        val trace = Log.getStackTraceString(t)
+        Log.e("PRBOT", trace)
+        try {
+            val f = File(getExternalFilesDir(null), "crash.txt")
+            f.parentFile?.mkdirs()
+            f.writeText(trace)
+        } catch (e: Exception) {
+        }
+        try {
+            val tv = TextView(this)
+            tv.textSize = 10f
+            tv.setTextColor(0xFF00FF88.toInt())
+            tv.text = trace
+            val sc = ScrollView(this)
+            sc.addView(tv)
+            setContentView(sc)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun demarrer() {
         setContentView(R.layout.activity_main)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Bridge.activity = this
-        logView = findViewById(R.id.log)
+        logView = findViewById<TextView>(R.id.log)
 
         if (!Python.isStarted()) Python.start(AndroidPlatform(this))
 
-        web = findViewById(R.id.web)
-        Bridge.web = web
-        web.settings.apply {
+        val w = findViewById<WebView>(R.id.web)
+        web = w
+        Bridge.web = w
+        w.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
             userAgentString = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         }
-        web.webViewClient = object : WebViewClient() {
+        w.webViewClient = object : WebViewClient() {
             override fun onPageFinished(v: WebView?, u: String?) {
                 try {
                     v?.evaluateJavascript(
                         assets.open("bot.js").bufferedReader().readText(), null)
                 } catch (e: Exception) {
+                    appendLog("bot.js: ${e.message}")
                 }
             }
         }
-        web.webChromeClient = object : WebChromeClient() {
+        w.webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(
                 v: WebView?, cb: ValueCallback<Array<Uri>>?,
                 p: FileChooserParams?
             ): Boolean {
                 val f = Bridge.pendingFile ?: return false
-                pendingCallback = cb
                 cb?.onReceiveValue(arrayOf(Uri.fromFile(f)))
                 return true
             }
         }
-        web.loadUrl("https://pr.social/tasks?net=instagram")
+        w.loadUrl("https://pr.social/tasks?net=instagram")
 
         findViewById<Button>(R.id.start).setOnClickListener { startBot() }
         findViewById<Button>(R.id.stop).setOnClickListener { stopBot() }
@@ -72,7 +103,6 @@ class MainActivity : android.app.Activity() {
 
     private fun openPerms() {
         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        startActivity(Intent(Settings.ACTION_OPEN_DOCUMENT))
         startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
             Uri.parse("package:$packageName")))
         startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
@@ -81,12 +111,16 @@ class MainActivity : android.app.Activity() {
 
     private fun startBot() {
         if (thread?.isAlive == true) return
-        startForegroundService(Intent(this, BotService::class.java))
+        try {
+            startForegroundService(Intent(this, BotService::class.java))
+        } catch (e: Exception) {
+            appendLog("Service: ${e.message}")
+        }
         thread = Thread {
             try {
                 Python.getInstance().getModule("prsocial_bot").callAttr("main")
             } catch (t: Throwable) {
-                appendLog("ERREUR: ${t.message}")
+                appendLog("ERREUR: " + Log.getStackTraceString(t).take(2000))
             }
         }.also { it.start() }
     }
@@ -99,9 +133,9 @@ class MainActivity : android.app.Activity() {
 
     fun appendLog(m: String) {
         runOnUiThread {
-            logView.append("$m\n")
-            findViewById<ScrollView>(R.id.logscroll).post {
-                findViewById<ScrollView>(R.id.logscroll).fullScroll(ScrollView.FOCUS_DOWN)
+            logView?.append("$m\n")
+            findViewById<ScrollView>(R.id.logscroll)?.post {
+                findViewById<ScrollView>(R.id.logscroll)?.fullScroll(ScrollView.FOCUS_DOWN)
             }
         }
     }
