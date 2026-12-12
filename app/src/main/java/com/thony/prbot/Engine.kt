@@ -138,6 +138,10 @@ private class Runner(private val svc: BotService) {
 
     // ----------------------------------------------------------------- utilitaires
 
+    /** Page web (Chrome) : vrai appui tactile, car le clic d'accessibilité est ignoré. Instagram : clic d'accessibilité. */
+    private suspend fun click(n: N): Boolean =
+        if (n.pkg == ig) svc.click(n) else svc.tap(n.cx, n.cy)
+
     private fun status(s: String) {
         Bot.status.value = s
     }
@@ -370,7 +374,7 @@ private class Runner(private val svc: BotService) {
             val pg = page()
             val n = pg?.find(re, maxLen)
             if (n != null) {
-                if (svc.click(n)) {
+                if (click(n)) {
                     Bot.log("Bouton '$label' touché.", 0)
                     return true
                 }
@@ -445,7 +449,7 @@ private class Runner(private val svc: BotService) {
         val pg = page() ?: return false
         if (pg.panelInfo() == null) return true
         pg.find(rx("^\\s*(fermer|close|[x×✕✖])\\s*$"), 12)?.let {
-            svc.click(it)
+            click(it)
             delay(400)
             if (page()?.panelInfo() == null) return true
         }
@@ -631,6 +635,20 @@ private class Runner(private val svc: BotService) {
             val acts = Tasks.construireActions(panel)
             Bot.log("[TEST] ${Tasks.decrire(panel)}", 1)
             Bot.log("[TEST] Actions prévues : " + (acts.joinToString(", ") { "${it.action} ${it.href.substringAfter("instagram.com")}" }.ifEmpty { "aucune" }), 1)
+            acts.firstOrNull()?.let { a ->
+                status("[TEST] Ouverture d'Instagram")
+                val (err, ns) = igOpen(a)
+                if (err != null || ns == null) {
+                    Bot.log("[TEST] Instagram : ${err ?: "illisible"}", 2)
+                } else {
+                    val f = det.follow(ns).first
+                    val l = det.like(ns).first
+                    Bot.log("[TEST] Instagram ouvert OK. Bouton Suivre : ${f ?: "non vu"} ; J'aime : ${l ?: "non vu"}", 1)
+                }
+                delay(1200)
+                returnBrowser()
+                delay(600)
+            }
             mission.id?.let { ignorees.add(it) }
             closePanel()
             return Res.SKIP
@@ -824,7 +842,7 @@ private class Runner(private val svc: BotService) {
         val pg = page() ?: return
         if (pg.find(rx("oui,?\\s*annuler")) == null) {
             val b = pg.find(rx("^\\s*annuler (la|cette) t[âa]che\\s*$"), 40) ?: return
-            svc.click(b)
+            click(b)
             delay(500)
         }
         if (clickBtn(rx("oui,?\\s*annuler"), "Oui, annuler", 2000)) {
@@ -843,7 +861,15 @@ private class Runner(private val svc: BotService) {
             delay(120)
         }
         delay((350 * cfg.speed.coerceAtLeast(0.4)).toLong())
-        return clickBtn(RX_COMMENCER, "Commencer", 6000)
+        if (!clickBtn(RX_COMMENCER, "Commencer", 6000)) return false
+        // Si le bouton est toujours actif après 2,5 s, l'appui n'a pas pris : on réessaie une fois.
+        val gone = waitSnap(2500, 150) { Page(it).find(RX_COMMENCER, 40, enabledOnly = true) == null }
+        if (gone == null) {
+            Bot.log("Commencer toujours visible : nouvel appui.", 0)
+            clickBtn(RX_COMMENCER, "Commencer", 2000)
+            delay(800)
+        }
+        return true
     }
 
     /** "prise" (String) dès qu'une place est perdue, sinon le panneau lu, sinon null. */
@@ -891,7 +917,7 @@ private class Runner(private val svc: BotService) {
                     bannerIgnoreUntil = now() + 180_000
                     return false
                 }
-                svc.click(banner)
+                click(banner)
                 Bot.log("Tâche en cours reprise.", 0)
                 waitSnap(3000) { Page(it).panelInfo() != null || Page(it).find(RX_VERIFIER) != null }
                 continue
@@ -963,7 +989,7 @@ private class Runner(private val svc: BotService) {
                 "etape" -> return "suite"
                 "banniere" -> {
                     page()?.find(RX_CONTINUER)?.let {
-                        svc.click(it)
+                        click(it)
                         waitSnap(2500) { s -> Page(s).panelInfo() != null || Page(s).find(RX_VERIFIER) != null }
                     }
                     continue
@@ -1024,7 +1050,7 @@ private class Runner(private val svc: BotService) {
                 continue
             }
             status("Ouverture d'une mission")
-            svc.click(row.node)
+            click(row.node)
             var lu = waitPanelOrPlace(2800)
             if (lu == null) {
                 // Le clic "accessibilité" n'a rien ouvert : on touche l'écran à la place.
@@ -1110,12 +1136,20 @@ private class Runner(private val svc: BotService) {
             return svc.openUrl(a.href, ig)
         }
         suspend fun tapLink(): Boolean {
-            val label = a.href.removePrefix("tap:")
             val pg = page() ?: return false
             val pi = pg.panelInfo() ?: return false
-            val node = (listOf(pg.s.nodes[pi.root]) + pg.s.descendants(pi.root))
-                .firstOrNull { it.clickable && pg.s.subNorm(it.idx) == label } ?: return false
-            return svc.click(node)
+            val all = listOf(pg.s.nodes[pi.root]) + pg.s.descendants(pi.root)
+            val node = if (a.href.startsWith("tap:")) {
+                val label = a.href.removePrefix("tap:")
+                all.firstOrNull { it.clickable && pg.s.subNorm(it.idx) == label }
+            } else {
+                all.firstOrNull { n ->
+                    val h = pg.igHref(n)
+                    h != null && Tasks.analyserLien(h)?.href.equals(a.href, ignoreCase = true)
+                }
+            } ?: return false
+            Bot.log("Je touche le lien Instagram dans la page.", 0)
+            return click(node)
         }
 
         val started = if (a.href.startsWith("tap:")) tapLink() else open()
@@ -1144,10 +1178,9 @@ private class Runner(private val svc: BotService) {
                         svc.launchPackage(ig)
                         delay(800)
                     }
-                    if (a.href.startsWith("tap:")) {
-                        // le navigateur est peut-être revenu devant : on retouche le lien
-                        if (s.pkg == browserPkg) tapLink()
-                    } else open()
+                    // Ouverture directe sans effet : on touche le lien dans Chrome, comme un doigt.
+                    val tapped = s.pkg == browserPkg && tapLink()
+                    if (!tapped && !a.href.startsWith("tap:")) open()
                     sansIg = now()
                 }
                 delay(150)
@@ -1162,7 +1195,7 @@ private class Runner(private val svc: BotService) {
             val pop = d.popup(ns)
             if (pop != null) {
                 Bot.log("Fenêtre parasite fermée : '${pop.label}'", 0)
-                svc.click(pop)
+                click(pop)
                 delay(300)
                 continue
             }
@@ -1217,7 +1250,7 @@ private class Runner(private val svc: BotService) {
                 }
                 clics++
                 Bot.log("Appui sur 'Suivre' ($clics/3)…", 0)
-                svc.click(node)
+                click(node)
                 tClic = now()
                 delay(500)
                 ns = igNodes() ?: ns
@@ -1273,7 +1306,7 @@ private class Runner(private val svc: BotService) {
         val (e1, n1) = det.like(ns)
         if (e1 == "aimer" && n1 != null) {
             Bot.log("Appui sur le cœur…", 0)
-            svc.click(n1)
+            click(n1)
             if (confirmed()) {
                 Bot.log("J'aime CONFIRMÉ.", 1)
                 return "ok"
@@ -1305,12 +1338,12 @@ private class Runner(private val svc: BotService) {
         var field = det.commentField(ns)
         if (field == null) {
             val bubble = det.commentBubble(ns) ?: return "echec"
-            svc.click(bubble)
+            click(bubble)
             delay(600)
             ns = igNodes() ?: return "echec"
             field = det.commentField(ns) ?: return "echec"
         }
-        svc.click(field)
+        click(field)
         delay(400)
         ns = igNodes() ?: return "echec"
         field = det.commentField(ns) ?: field
@@ -1330,7 +1363,7 @@ private class Runner(private val svc: BotService) {
             Bot.log("Bouton 'Publier' introuvable. Boutons vus : ${det.buttonsSummary(ns, 8)}", 2)
             return "echec"
         }
-        svc.click(publier)
+        click(publier)
         delay(900)
         val apres = igNodes()
         val attendu = Txt.norm(texte).take(15)
@@ -1346,7 +1379,7 @@ private class Runner(private val svc: BotService) {
         val (etat, node) = det.save(ns0)
         if (etat == "enregistre") return "deja"
         if (node == null) return "echec"
-        svc.click(node)
+        click(node)
         delay(600)
         val ns = igNodes() ?: return "echec"
         if (det.save(ns).first == "enregistre") return "ok"
@@ -1372,14 +1405,14 @@ private class Runner(private val svc: BotService) {
 
     private suspend fun actRepost(ns0: List<N>): String {
         val share = det.shareButton(ns0) ?: return "echec"
-        svc.click(share)
+        click(share)
         delay(700)
         val ns = igNodes() ?: return "echec"
         val opt = ns.firstOrNull {
             it.pkg == ig && it.label in setOf("republier", "repost", "reposter", "reposter sur votre profil")
         }
         if (opt != null) {
-            svc.click(opt)
+            click(opt)
             delay(800)
             Bot.log("Republication effectuée.", 1)
             return "ok"
