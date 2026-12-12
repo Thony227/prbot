@@ -1,0 +1,24 @@
+METTRE LE PROJET SUR GITHUB DEPUIS TERMUX (sans PC)
+
+1) Sur github.com (navigateur), crée un NOUVEAU dépôt vide, par exemple "prbot-natif" (sans README).
+2) Crée un jeton : GitHub > Settings > Developer settings > Personal access tokens > Tokens (classic)
+   > Generate new token, coche "repo" ET "workflow". Copie-le.
+3) Dans Termux :
+
+   pkg install git unzip -y
+   termux-setup-storage
+   cd ~
+   unzip /sdcard/Download/PRBot-source.zip -d prbot-natif
+   cd prbot-natif
+   git init -b main
+   git config user.name "Thony227"
+   git config user.email "toi@example.com"
+   git add .
+   git commit -m "PRBot natif"
+   git remote add origin https://github.com/Thony227/prbot-natif.git
+   git push -u origin main
+
+   (nom d'utilisateur : Thony227 ; mot de passe : colle le jeton)
+
+4) Sur GitHub, onglet Actions : attends la coche verte, puis Releases > latest > PRBot.apk.
+   Si la compilation affiche une erreur rouge : ouvre-la, copie le message et envoie-le moi.

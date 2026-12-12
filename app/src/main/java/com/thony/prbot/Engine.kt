@@ -1,0 +1,1322 @@
+package com.thony.prbot
+
+import android.content.Context
+import android.os.PowerManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+import kotlin.random.Random
+
+/** Point d'entrée : démarre / arrête / met en pause la boucle principale. */
+object Engine {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var job: Job? = null
+    private var wake: PowerManager.WakeLock? = null
+
+    fun start(ctx: Context) {
+        if (job?.isActive == true) return
+        val svc = BotService.inst
+        if (svc == null) {
+            Bot.log("Active d'abord le service d'accessibilité (onglet Accueil).", 2)
+            return
+        }
+        try {
+            val pm = ctx.applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+            wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "prbot:run").also { it.acquire(6 * 3600 * 1000L) }
+        } catch (_: Throwable) {
+        }
+        Bot.running.value = true
+        Bot.paused.value = false
+        job = scope.launch {
+            try {
+                Runner(svc).run()
+            } catch (e: CancellationException) {
+                Bot.log("Arrêt demandé.", 0)
+            } catch (e: Throwable) {
+                Bot.log("Erreur fatale : ${e.javaClass.simpleName} ${e.message}", 3)
+                CrashLog.write(e, "Engine.run")
+            } finally {
+                Bot.running.value = false
+                Bot.paused.value = false
+                Bot.status.value = "Arrêté"
+                try {
+                    wake?.let { if (it.isHeld) it.release() }
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    fun stop() {
+        job?.cancel()
+    }
+
+    fun togglePause() {
+        Bot.paused.value = !Bot.paused.value
+        Bot.log(if (Bot.paused.value) "Mis en pause." else "Reprise.", 0)
+    }
+
+    /** Capture l'arbre d'accessibilité de l'écran actif après [seconds] s (le temps d'ouvrir l'appli voulue). */
+    fun dumpLater(ctx: Context, seconds: Int) {
+        val svc = BotService.inst
+        if (svc == null) {
+            Bot.log("Diagnostic impossible : service d'accessibilité inactif.", 2)
+            return
+        }
+        scope.launch {
+            Bot.log("Diagnostic dans $seconds s : ouvre l'écran à capturer.", 0)
+            delay(seconds * 1000L)
+            val txt = svc.dumpAll()
+            try {
+                File(ctx.filesDir, "dump.txt").writeText(txt)
+            } catch (_: Throwable) {
+            }
+            svc.copyToClipboard("PRBot diagnostic", txt)
+            svc.toast("Diagnostic copié (${txt.length} caractères)")
+            Bot.log("Diagnostic capturé (${txt.length} car.) et copié dans le presse-papiers.", 1)
+        }
+    }
+}
+
+private enum class R { OK, FAIL, SKIP, NONE, LOGIN, BLOCKED }
+
+private class Mission(val id: String?, val pseudo: String?, val enCours: Boolean, val panel: Panel)
+
+private class Row(val id: String, val text: String, val node: N)
+
+private class PanelInfo(val root: Int, val panel: Panel, val snap: Snap) {
+    fun hasButton(re: Regex): Boolean = snap.descendants(root).any {
+        it.buttonLike && re.containsMatchIn(snap.subNorm(it.idx)) && snap.subNorm(it.idx).length <= 40
+    }
+}
+
+private val RX_COMMENCER = rx("\\bcommencer\\b")
+private val RX_VERIFIER = rx("\\bv[ée]rifier\\b")
+private val RX_SUIVANTE = rx("t[âa]che suivante")
+private val RX_CONTINUER = rx("^\\s*continuer\\s*$")
+private val RX_CONTINUER_LARGE = rx("\\b(continuer|continue|reprendre)\\b")
+private val RX_IG_HREF = Regex("(https?://)?(www\\.)?(l\\.)?instagram\\.com/[^\\s\"'<>)]*", RegexOption.IGNORE_CASE)
+private val RX_FICHIER = rx("choisir un fichier|choose file|parcourir|aucun fichier|no file chosen")
+
+private class Runner(private val svc: BotService) {
+    private val cfg get() = Cfg.state.value
+    private val ig get() = cfg.igPackage
+    private val det get() = IgDetect(ig, svc.screenW, svc.screenH)
+
+    private var browserPkg: String? = null
+    private val ignorees = HashSet<String>()
+    private val limitesType = HashMap<String, Long>()
+    private var limiteGlobale = 0L
+    private val hourStamps = ArrayDeque<Long>()
+    private var echecsEnCours = 0
+    private var bannerIgnoreUntil = 0L
+
+    // ----------------------------------------------------------------- utilitaires
+
+    private fun status(s: String) {
+        Bot.status.value = s
+    }
+
+    private fun stat(f: (Stats) -> Stats) = Bot.stats.update(f)
+
+    private fun now() = System.currentTimeMillis()
+
+    private suspend fun waitIfPaused() {
+        while (Bot.paused.value) {
+            status("En pause")
+            delay(300)
+        }
+    }
+
+    /** Pause aléatoire (secondes), mise à l'échelle par le profil de vitesse. */
+    private suspend fun pause(min: Double, max: Double = min) {
+        val s = (if (max > min) Random.nextDouble(min, max) else min) * cfg.speed
+        delay((s * 1000).toLong().coerceAtLeast(40))
+        waitIfPaused()
+    }
+
+    private suspend fun longPause(reason: String, minS: Double, maxS: Double) {
+        val total = Random.nextDouble(minS, maxOf(maxS, minS + 1))
+        Bot.log("$reason : attente de ${(total / 60).toInt()} min ${(total % 60).toInt()} s.", 0)
+        val end = now() + (total * 1000).toLong()
+        while (now() < end) {
+            val left = ((end - now()) / 1000).toInt()
+            status("$reason — ${left / 60}:${"%02d".format(left % 60)}")
+            delay(1000)
+            waitIfPaused()
+        }
+        Bot.log("Reprise.", 0)
+    }
+
+    private suspend fun waitSnap(timeoutMs: Long, stepMs: Long = 120, cond: (Snap) -> Boolean): Snap? {
+        val end = now() + timeoutMs
+        while (now() < end) {
+            val s = svc.snap()
+            if (s != null && cond(s)) return s
+            delay(stepMs)
+        }
+        return null
+    }
+
+    private fun noteAction() {
+        val t = now()
+        hourStamps.addLast(t)
+        while (hourStamps.isNotEmpty() && t - hourStamps.first() > 3600_000) hourStamps.removeFirst()
+        stat { it.copy(hour = hourStamps.size) }
+    }
+
+    private suspend fun waitHourlyCap() {
+        while (true) {
+            while (hourStamps.isNotEmpty() && now() - hourStamps.first() > 3600_000) hourStamps.removeFirst()
+            stat { it.copy(hour = hourStamps.size) }
+            if (hourStamps.size < cfg.maxPerHour) return
+            longPause("Plafond horaire atteint", 120.0, 240.0)
+        }
+    }
+
+    private suspend fun respectGlobalLimit() {
+        while (limiteGlobale > now()) {
+            val left = (limiteGlobale - now()) / 1000.0
+            longPause("Limite imposée par pr.social", left, left + 15)
+        }
+    }
+
+    private fun applyLimit(p: Panel, type: String?) {
+        val sec = maxOf(p.delaiLimite, 60)
+        if (p.limiteGlobale || type == null) {
+            limiteGlobale = now() + maxOf(sec, 120) * 1000L
+            Bot.log("Limite globale affichée : pause de ${maxOf(sec, 120) / 60} min.", 2)
+        } else {
+            limitesType[type] = now() + sec * 1000L
+            Bot.log("Limite horaire pour '$type' : type écarté ${sec / 60} min.", 2)
+        }
+    }
+
+    private fun typeBloque(t: String): Boolean {
+        val fin = limitesType[t] ?: return false
+        if (now() >= fin) {
+            limitesType.remove(t)
+            Bot.log("Type '$t' de nouveau disponible.", 0)
+            return false
+        }
+        return true
+    }
+
+    // ----------------------------------------------------------------- lecture de la page pr.social
+
+    private inner class Page(val s: Snap) {
+        fun find(re: Regex, maxLen: Int = 40, enabledOnly: Boolean = true): N? {
+            var best: N? = null
+            var bestLen = Int.MAX_VALUE
+            for (n in s.nodes) {
+                if (!n.buttonLike) continue
+                if (enabledOnly && !n.enabled) continue
+                val st = s.subNorm(n.idx)
+                if (st.isEmpty() || st.length > maxLen || !re.containsMatchIn(st)) continue
+                if (st.length < bestLen) {
+                    best = n
+                    bestLen = st.length
+                }
+            }
+            if (best != null) return best
+            for (n in s.nodes) {
+                val l = n.label
+                if (l.isNotEmpty() && l.length <= maxLen && re.containsMatchIn(l)) return n
+            }
+            return null
+        }
+
+        fun igHref(n: N): String? {
+            for (str in listOf(n.url, n.text, n.desc)) {
+                if (str.isEmpty()) continue
+                val m = RX_IG_HREF.find(str)
+                if (m != null) return m.value
+            }
+            return null
+        }
+
+        fun rows(): List<Row> {
+            val cands = s.nodes.filter { it.clickable && it.enabled }
+                .map { it to s.subNorm(it.idx) }
+                .filter { (_, st) -> st.length in 12..260 && Tasks.type(st) != null }
+            val ids = cands.map { it.first.idx }.toSet()
+            return cands.filter { (n, _) -> s.descendants(n.idx).none { it.idx in ids } }
+                .map { (n, st) -> Row(st.take(90), st, n) }
+        }
+
+        fun panelInfo(): PanelInfo? {
+            val anchor = find(RX_COMMENCER) ?: find(RX_VERIFIER) ?: find(RX_CONTINUER) ?: return null
+            var cur = anchor.parent
+            var hops = 0
+            var withType = -1
+            var withLink = -1
+            while (cur >= 0 && hops < 14) {
+                val txt = s.sub(cur)
+                if (txt.length > 3000) break
+                if (Tasks.type(txt) != null) {
+                    if (withType < 0) withType = cur
+                    if ((listOf(s.nodes[cur]) + s.descendants(cur)).any { igHref(it) != null }) {
+                        withLink = cur
+                        break
+                    }
+                }
+                cur = s.nodes[cur].parent
+                hops++
+            }
+            val root = if (withLink >= 0) withLink else withType
+            if (root < 0) return null
+            val all = listOf(s.nodes[root]) + s.descendants(root)
+            val hrefs = all.mapNotNull { igHref(it) }
+            val texte = s.sub(root)
+            val boutons = all.filter { it.buttonLike }.map { s.sub(it.idx) }
+            var p = Tasks.lirePanneau(
+                texte = texte,
+                liens = hrefs,
+                commentaire = Tasks.extraireCommentaire(s.lines(root)),
+                champFichier = RX_FICHIER.containsMatchIn(texte),
+                boutons = boutons,
+            )
+            if (p.liens.isEmpty() && p.type != null) {
+                // Pas d'adresse lisible : on construit la cible depuis le @pseudo, sinon on touchera le lien.
+                val pseudo = Regex("@([A-Za-z0-9._]+)").find(texte)?.groupValues?.get(1)
+                if (p.type == "follow" && pseudo != null) {
+                    p = p.copy(liens = listOf(InstaLink("https://www.instagram.com/$pseudo/", "profil", pseudo)))
+                } else {
+                    val tapNode = all.firstOrNull {
+                        it.clickable && s.subNorm(it.idx).length < 100 &&
+                            rx("instagram|lien|link|profil|publication|reel|ouvrir").containsMatchIn(s.subNorm(it.idx)) &&
+                            !rx("commencer|v[ée]rifier|continuer|fermer|annuler|suivante").containsMatchIn(s.subNorm(it.idx))
+                    }
+                    if (tapNode != null) {
+                        val kind = when (p.type) {
+                            "follow" -> "profil"
+                            "story" -> "story"
+                            else -> "publication"
+                        }
+                        p = p.copy(liens = listOf(InstaLink("tap:" + s.subNorm(tapNode.idx), kind, pseudo)))
+                    }
+                }
+            }
+            return PanelInfo(root, p, s)
+        }
+
+        fun bannerCard(btn: N): String {
+            var cur = btn.parent
+            var hops = 0
+            while (cur >= 0 && hops < 6) {
+                val t = s.subNorm(cur)
+                if (t.contains("en cours")) return t
+                cur = s.nodes[cur].parent
+                hops++
+            }
+            return ""
+        }
+    }
+
+    private suspend fun page(): Page? {
+        val s = svc.snap() ?: return null
+        if (s.pkg == ig || s.pkg == "com.thony.prbot") return null
+        return Page(s)
+    }
+
+    private fun looksLikePrSocial(s: Snap): Boolean {
+        val txt = Txt.norm(s.allText())
+        if (txt.contains("pr.social")) return true
+        val p = Page(s)
+        return p.find(RX_COMMENCER) != null || p.find(RX_VERIFIER) != null || p.find(RX_SUIVANTE) != null || p.rows().isNotEmpty()
+    }
+
+    private suspend fun clickBtn(re: Regex, label: String, timeoutMs: Long = 4000, maxLen: Int = 40): Boolean {
+        val end = now() + timeoutMs
+        while (now() < end) {
+            val pg = page()
+            val n = pg?.find(re, maxLen)
+            if (n != null) {
+                if (svc.click(n)) {
+                    Bot.log("Bouton '$label' touché.", 0)
+                    return true
+                }
+            }
+            delay(150)
+        }
+        Bot.log("Bouton '$label' introuvable.", 2)
+        return false
+    }
+
+    private suspend fun clickSuivante(): Boolean {
+        if (!clickBtn(RX_SUIVANTE, "Tâche suivante", 3000)) return false
+        delay(500)
+        return true
+    }
+
+    // ----------------------------------------------------------------- navigateur
+
+    private fun isOwnOrSystem(pkg: String) =
+        pkg == "com.thony.prbot" || pkg == ig || pkg.contains("systemui") || pkg.contains("launcher")
+
+    private suspend fun ensureBrowser(): Boolean {
+        val b = browserPkg
+        val active = svc.activePkg()
+        if (b != null) {
+            if (active == b) return true
+            svc.launchPackage(b)
+            if (waitSnap(4000) { it.pkg == b } != null) return true
+            repeat(3) {
+                svc.back()
+                delay(700)
+                if (svc.activePkg() == b) return true
+            }
+            return false
+        }
+        // Pas encore de navigateur connu : on adopte l'écran actif s'il montre pr.social.
+        svc.snap()?.let {
+            if (!isOwnOrSystem(it.pkg) && looksLikePrSocial(it)) {
+                browserPkg = it.pkg
+                Bot.log("Navigateur détecté : ${it.pkg}", 1)
+                return true
+            }
+        }
+        status("Ouverture de PR.SOCIAL")
+        Bot.log("Ouverture de PR.SOCIAL…", 0)
+        val chrome = "com.android.chrome"
+        val opened = svc.openUrl(cfg.siteUrl, if (svc.isInstalled(chrome)) chrome else null)
+        if (!opened) return false
+        val s = waitSnap(20000, 300) { !isOwnOrSystem(it.pkg) && it.nodes.size > 5 }
+        if (s != null) {
+            browserPkg = s.pkg
+            Bot.log("Navigateur : ${s.pkg}", 1)
+            delay(1500)
+            return true
+        }
+        return false
+    }
+
+    private suspend fun returnBrowser(): Boolean {
+        val ok = ensureBrowser()
+        if (ok) delay(300)
+        return ok
+    }
+
+    private suspend fun refreshPage() {
+        val w = svc.screenW
+        val h = svc.screenH
+        svc.swipe(w / 2, (h * 0.30).toInt(), w / 2, (h * 0.78).toInt(), 380)
+    }
+
+    private suspend fun closePanel(): Boolean {
+        val pg = page() ?: return false
+        if (pg.panelInfo() == null) return true
+        pg.find(rx("^\\s*(fermer|close|[x×✕✖])\\s*$"), 12)?.let {
+            svc.click(it)
+            delay(400)
+            if (page()?.panelInfo() == null) return true
+        }
+        val w = svc.screenW
+        val h = svc.screenH
+        for (x in listOf(8, w - 8)) {
+            svc.tap(x, (h * 0.18).toInt())
+            delay(450)
+            if (page()?.panelInfo() == null) return true
+        }
+        return false
+    }
+
+    // ----------------------------------------------------------------- boucle principale
+
+    suspend fun run() {
+        Bot.stats.value = Stats(startedAt = now())
+        Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
+        if (!ensureBrowser()) {
+            Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
+            return
+        }
+        var echecs = 0
+        var reinits = 0
+        var blocages = 0
+        var valides = 0
+        var rafraichissements = 0
+        while (true) {
+            waitIfPaused()
+            respectGlobalLimit()
+            waitHourlyCap()
+            status("Recherche d'une tâche")
+            val res = try {
+                processOne()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Bot.log("Erreur sur cette tâche : ${e.javaClass.simpleName} ${e.message?.take(120)}", 3)
+                CrashLog.write(e, "processOne")
+                R.FAIL
+            }
+            when (res) {
+                R.LOGIN -> {
+                    Bot.log("Instagram demande une connexion : connecte-toi puis relance.", 3)
+                    return
+                }
+                R.BLOCKED -> {
+                    blocages++
+                    stat { it.copy(blocks = it.blocks + 1) }
+                    if (blocages >= 3) {
+                        Bot.log("Instagram a limité l'action 3 fois d'affilée : arrêt de sécurité.", 3)
+                        return
+                    }
+                    longPause("Instagram limite temporairement les actions", 180.0, 360.0)
+                }
+                R.NONE -> {
+                    rafraichissements++
+                    refreshUntilTask(rafraichissements)
+                }
+                R.FAIL -> {
+                    echecs++
+                    stat { it.copy(fail = it.fail + 1) }
+                    if (echecs >= 6) {
+                        reinits++
+                        Bot.log("$echecs échecs d'affilée : réinitialisation $reinits/5.", 2)
+                        ignorees.clear()
+                        bannerIgnoreUntil = 0
+                        browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
+                        echecs = 0
+                        if (reinits >= 5) {
+                            Bot.log("Arrêt : les réinitialisations n'ont rien changé.", 3)
+                            return
+                        }
+                        longPause("Pause avant de reprendre", 15.0, 30.0)
+                    } else {
+                        pause(0.5, 1.0)
+                    }
+                }
+                R.SKIP -> {
+                    stat { it.copy(skipped = it.skipped + 1) }
+                    pause(0.1, 0.3)
+                }
+                R.OK -> {
+                    echecs = 0
+                    reinits = 0
+                    blocages = 0
+                    valides++
+                    Bot.log("Tâche validée (#$valides).", 1)
+                    if (valides % cfg.pauseEvery == 0) {
+                        longPause("Palier de $valides tâches", cfg.longPauseMin.toDouble(), cfg.longPauseMax.toDouble().coerceAtLeast(cfg.longPauseMin + 1.0))
+                    } else {
+                        pause(0.8, 1.8)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun taskAvailable(pg: Page): Boolean {
+        if (pg.find(RX_SUIVANTE) != null || pg.find(RX_VERIFIER) != null || pg.find(RX_COMMENCER) != null) return true
+        if (now() > bannerIgnoreUntil && pg.find(RX_CONTINUER) != null) return true
+        for (r in pg.rows()) {
+            if (r.id in ignorees) continue
+            val t = Tasks.typeActif(r.text, cfg.types) ?: continue
+            if (typeBloque(t)) continue
+            return true
+        }
+        return false
+    }
+
+    private suspend fun refreshUntilTask(round: Int) {
+        var n = 0
+        val start = now()
+        while (true) {
+            waitIfPaused()
+            n++
+            status("Actualisation #$n")
+            if (!ensureBrowser()) return
+            refreshPage()
+            waitSnap(4500, 200) { s ->
+                val p = Page(s)
+                p.rows().isNotEmpty() || p.find(RX_COMMENCER) != null || p.find(RX_VERIFIER) != null || p.find(RX_SUIVANTE) != null
+            }
+            val pg = page()
+            if (pg != null && taskAvailable(pg)) {
+                Bot.log("Tâche trouvée après $n actualisation(s) (${(now() - start) / 1000} s).", 0)
+                return
+            }
+            if (n % 5 == 1) Bot.log("Aucune tâche : actualisation #$n (${(now() - start) / 1000} s)…", 0)
+            if (n % 8 == 0) browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
+            if (n % 25 == 0) {
+                ignorees.clear()
+                bannerIgnoreUntil = 0
+                Bot.log("Liste des tâches ignorées réinitialisée.", 0)
+            }
+            if (limitesType.isNotEmpty()) {
+                val reste = limitesType.values.minOf { it - now() } / 1000.0
+                if (reste > 0) {
+                    longPause("Attente de fin de limite horaire", reste, reste + 20)
+                    continue
+                }
+            }
+            if (limiteGlobale > now()) return
+            delay((Random.nextDouble(3.0, 5.0) * 1000 * cfg.speed.coerceAtMost(1.2)).toLong())
+        }
+    }
+
+    // ----------------------------------------------------------------- une tâche
+
+    private suspend fun processOne(): R {
+        if (!ensureBrowser()) return R.FAIL
+        if (!cfg.testMode && resumePending()) return R.OK
+
+        val mission = openMission() ?: return R.NONE
+        var panel = mission.panel
+        var enCours = mission.enCours
+        val journal = ArrayList<String>()
+
+        if (cfg.testMode) {
+            val acts = Tasks.construireActions(panel)
+            Bot.log("[TEST] ${Tasks.decrire(panel)}", 1)
+            Bot.log("[TEST] Actions prévues : " + (acts.joinToString(", ") { "${it.action} ${it.href.substringAfter("instagram.com")}" }.ifEmpty { "aucune" }), 1)
+            mission.id?.let { ignorees.add(it) }
+            closePanel()
+            return R.SKIP
+        }
+
+        if (panel.preuve) {
+            Bot.log("Tâche avec capture d'écran obligatoire : non gérée dans cette version, sautée.", 2)
+            mission.id?.let { ignorees.add(it) }
+            closePanel()
+            return R.SKIP
+        }
+
+        suspend fun abandon(annuler: Boolean = false): R {
+            if (annuler) cancelTask()
+            mission.id?.let { ignorees.add(it) }
+            closePanel()
+            pause(0.1, 0.2)
+            return R.SKIP
+        }
+
+        suspend fun echec(): R {
+            Bot.log("Actions faites : " + journal.joinToString(", ").ifEmpty { "aucune" }, 2)
+            if (enCours && mission.id == null) {
+                echecsEnCours++
+                if (echecsEnCours >= 3) {
+                    Bot.log("Tâche en cours impossible à terminer 3 fois : annulation.", 2)
+                    bannerIgnoreUntil = now() + 180_000
+                    echecsEnCours = 0
+                    abandon(annuler = true)
+                    return R.FAIL
+                }
+            }
+            abandon()
+            return R.FAIL
+        }
+
+        var pg = page() ?: return R.FAIL
+        if (!enCours && pg.find(RX_COMMENCER) != null) {
+            val liens = panel.liens
+            if (liens.isNotEmpty() && liens.all { Mem.dejaFait(it.href) }) {
+                Bot.log("Actions déjà faites récemment : sautée.", 0)
+                return abandon()
+            }
+        }
+
+        if (pg.find(RX_COMMENCER) != null) {
+            status("Démarrage de la tâche")
+            if (!clickCommencer()) return echec()
+        } else if (pg.find(RX_VERIFIER) != null) {
+            enCours = true
+        } else if (pg.find(RX_CONTINUER) != null) {
+            enCours = true
+            clickBtn(RX_CONTINUER, "Continuer (étape)")
+        } else if (panel.liens.isEmpty()) {
+            return echec()
+        }
+
+        // La perte de place doit être vue AVANT de dépenser l'action.
+        val lu = waitPanelOrPlace(6000)
+        if (lu is String) {
+            Bot.log("Toutes les places sont déjà prises : tâche suivante.", 0)
+            skipTaken(mission.id)
+            return R.SKIP
+        }
+        if (lu is PanelInfo) panel = lu.panel
+        if (panel.placesVides) {
+            Bot.log("Toutes les places sont déjà prises : tâche suivante.", 0)
+            skipTaken(mission.id)
+            return R.SKIP
+        }
+        if (panel.limite) {
+            applyLimit(panel, panel.type)
+            return abandon()
+        }
+        Bot.log("Consigne : " + Tasks.decrire(panel), 0)
+
+        val done = HashSet<Pair<String, String>>()
+
+        for (tour in 0 until 6) {
+            val actions = Tasks.construireActions(panel)
+            if (actions.isEmpty()) {
+                Bot.log("Aucune action exploitable sur cette consigne.", 2)
+                return echec()
+            }
+            val restantes = actions.filter { (it.href.lowercase() to it.action) !in done }
+            if (restantes.isNotEmpty()) {
+                for (a in restantes) {
+                    waitHourlyCap()
+                    // Relecture avant chaque geste : consigne, place et limite bougent.
+                    val fresh = page()?.panelInfo()?.panel
+                    if (fresh != null) {
+                        panel = fresh
+                        if (panel.placesVides) {
+                            Bot.log("Plus de place : tâche suivante.", 0)
+                            skipTaken(mission.id)
+                            return R.SKIP
+                        }
+                        if (panel.limite) {
+                            applyLimit(panel, panel.type)
+                            return abandon()
+                        }
+                        val demandees = Tasks.construireActions(panel).map { it.href.lowercase() to it.action }
+                        if ((a.href.lowercase() to a.action) !in demandees) {
+                            Bot.log("Consigne modifiée : '${a.action}' n'est plus demandée, sautée.", 0)
+                            done.add(a.href.lowercase() to a.action)
+                            continue
+                        }
+                    }
+                    status("Instagram : ${Tasks.TYPE_LABELS[a.action] ?: a.action}")
+                    val res = igDo(a, panel)
+                    when (res) {
+                        "login" -> {
+                            returnBrowser()
+                            return R.LOGIN
+                        }
+                        "bloque" -> {
+                            returnBrowser()
+                            return R.BLOCKED
+                        }
+                    }
+                    var resultat = res
+                    if (resultat == "deja") {
+                        if (enCours) resultat = "ok"
+                        else {
+                            Mem.memoriser(a.href)
+                            returnBrowser()
+                            return abandon(annuler = true)
+                        }
+                    }
+                    if (resultat != "ok") {
+                        returnBrowser()
+                        return echec()
+                    }
+                    done.add(a.href.lowercase() to a.action)
+                    journal.add("${a.action} ${a.href.substringAfter("instagram.com")}")
+                    noteAction()
+                }
+                returnBrowser()
+                delay(400)
+                val p2 = page()?.panelInfo()?.panel
+                if (p2 != null) {
+                    panel = p2
+                    if (panel.placesVides) {
+                        Bot.log("La place a été prise entre-temps : tâche suivante.", 0)
+                        skipTaken(mission.id)
+                        return R.SKIP
+                    }
+                    if (panel.limite) applyLimit(panel, panel.type)
+                }
+                val reste = Tasks.construireActions(panel).filter { (it.href.lowercase() to it.action) !in done }
+                if (reste.isNotEmpty()) continue
+            }
+
+            // Rien à faire de plus : soit une étape suivante, soit la vérification.
+            val pi = page()?.panelInfo()
+            if (pi != null && pi.panel.continuer && !pi.panel.verifier) {
+                clickBtn(RX_CONTINUER, "Continuer (étape)")
+                waitSnap(4000) { Page(it).panelInfo() != null }
+                page()?.panelInfo()?.panel?.let { panel = it }
+                continue
+            }
+
+            status("Vérification")
+            when (verify()) {
+                "ok" -> {
+                    for (a in actions) Mem.memoriser(a.href)
+                    echecsEnCours = 0
+                    stat { s ->
+                        val t = panel.type ?: "autre"
+                        s.copy(ok = s.ok + 1, byType = s.byType + (t to ((s.byType[t] ?: 0) + 1)))
+                    }
+                    return R.OK
+                }
+                "suite" -> {
+                    enCours = true
+                    page()?.panelInfo()?.panel?.let { panel = it }
+                    continue
+                }
+                else -> break
+            }
+        }
+        return echec()
+    }
+
+    private suspend fun skipTaken(id: String?) {
+        id?.let { ignorees.add(it) }
+        if (!clickSuivante()) closePanel()
+    }
+
+    private suspend fun cancelTask() {
+        val pg = page() ?: return
+        if (pg.find(rx("oui,?\\s*annuler")) == null) {
+            val b = pg.find(rx("^\\s*annuler (la|cette) t[âa]che\\s*$"), 40) ?: return
+            svc.click(b)
+            delay(500)
+        }
+        if (clickBtn(rx("oui,?\\s*annuler"), "Oui, annuler", 2000)) {
+            delay(500)
+            Bot.log("Tâche annulée.", 0)
+        }
+    }
+
+    private suspend fun clickCommencer(): Boolean {
+        // Le bouton est parfois grisé quelques secondes : on attend qu'il s'active.
+        val end = now() + 12000
+        while (now() < end) {
+            val pg = page()
+            val n = pg?.find(RX_COMMENCER, 40, enabledOnly = true)
+            if (n != null && n.enabled) break
+            delay(120)
+        }
+        delay((350 * cfg.speed.coerceAtLeast(0.4)).toLong())
+        return clickBtn(RX_COMMENCER, "Commencer", 6000)
+    }
+
+    /** "prise" (String) dès qu'une place est perdue, sinon le panneau lu, sinon null. */
+    private suspend fun waitPanelOrPlace(timeoutMs: Long): Any? {
+        val end = now() + timeoutMs
+        while (now() < end) {
+            val s = svc.snap()
+            if (s != null && s.pkg != ig && s.pkg != "com.thony.prbot") {
+                val pg = Page(s)
+                val pi = pg.panelInfo()
+                val texte = if (pi != null) s.sub(pi.root) else s.allText()
+                if (Tasks.placesVides(texte, strict = pi == null)) return "prise"
+                if (pi != null) return pi
+            }
+            delay(100)
+        }
+        return null
+    }
+
+    // ----------------------------------------------------------------- reprise / vérification
+
+    private suspend fun resumePending(): Boolean {
+        for (essai in 0 until 4) {
+            val pg = page() ?: return false
+            if (pg.find(RX_SUIVANTE) != null) {
+                clickSuivante()
+                return true
+            }
+            if (pg.find(RX_VERIFIER) != null) {
+                when (verify()) {
+                    "ok" -> {
+                        stat { it.copy(ok = it.ok + 1) }
+                        return true
+                    }
+                    "suite" -> continue
+                    else -> return false
+                }
+            }
+            val banner = pg.find(RX_CONTINUER)
+            if (banner != null && pg.panelInfo() == null) {
+                if (now() < bannerIgnoreUntil) return false
+                val card = pg.bannerCard(banner)
+                if (card.isNotEmpty() && Tasks.typeActif(card, cfg.types) == null) {
+                    Bot.log("Bannière 'Tâche en cours' ignorée (type non supporté).", 0)
+                    bannerIgnoreUntil = now() + 180_000
+                    return false
+                }
+                svc.click(banner)
+                Bot.log("Tâche en cours reprise.", 0)
+                waitSnap(3000) { Page(it).panelInfo() != null || Page(it).find(RX_VERIFIER) != null }
+                continue
+            }
+            val pi = pg.panelInfo()
+            if (pi != null && pg.find(RX_CONTINUER) != null) {
+                clickBtn(RX_CONTINUER, "Continuer (étape)")
+                waitSnap(3000) { Page(it).find(RX_VERIFIER) != null }
+                continue
+            }
+            return false
+        }
+        return false
+    }
+
+    private fun stateOf(pg: Page): String? {
+        if (pg.find(RX_SUIVANTE) != null) return "suivante"
+        if (pg.find(RX_VERIFIER) != null) return "verifier"
+        val pi = pg.panelInfo()
+        if (pi != null && (pg.find(RX_COMMENCER) != null || pg.find(RX_CONTINUER) != null)) return "etape"
+        if (pg.find(RX_CONTINUER) != null) return "banniere"
+        return null
+    }
+
+    private suspend fun verify(): String {
+        var clics = 0
+        for (essai in 1..6) {
+            val end = now() + if (essai == 1) 4500 else 2500
+            var etat: String? = null
+            while (now() < end && etat == null) {
+                etat = page()?.let { stateOf(it) }
+                if (etat == null) delay(150)
+            }
+            when (etat) {
+                "suivante" -> {
+                    clickSuivante()
+                    return "ok"
+                }
+                "verifier" -> {
+                    if (clics >= 3) {
+                        Bot.log("Vérification refusée 3 fois par pr.social.", 2)
+                        return "echec"
+                    }
+                    clics++
+                    if (!clickBtn(RX_VERIFIER, "Vérifier")) continue
+                    val fin = now() + 6000
+                    var apres: String? = null
+                    while (now() < fin) {
+                        val pg = page()
+                        apres = pg?.let { stateOf(it) }
+                        if (apres == "suivante" || apres == "etape") break
+                        if (pg != null && pg.panelInfo() == null && pg.find(RX_VERIFIER) == null) break
+                        delay(200)
+                    }
+                    if (apres == "suivante") {
+                        clickSuivante()
+                        return "ok"
+                    }
+                    if (apres == "etape") return "suite"
+                    val pg = page()
+                    if (pg != null && pg.panelInfo() == null && pg.find(RX_VERIFIER) == null) {
+                        Bot.log("Panneau fermé après la vérification : tâche validée.", 0)
+                        return "ok"
+                    }
+                    Bot.log("Vérification pas encore acceptée ($clics/3), nouvel essai…", 0)
+                    delay(600)
+                    continue
+                }
+                "etape" -> return "suite"
+                "banniere" -> {
+                    page()?.find(RX_CONTINUER)?.let {
+                        svc.click(it)
+                        waitSnap(2500) { s -> Page(s).panelInfo() != null || Page(s).find(RX_VERIFIER) != null }
+                    }
+                    continue
+                }
+            }
+            refreshPage()
+            delay(600)
+        }
+        return "echec"
+    }
+
+    // ----------------------------------------------------------------- Mission : choisir une ligne
+
+    private suspend fun openMission(): Mission? {
+        var pg = page() ?: return null
+        if (pg.find(RX_SUIVANTE) != null) {
+            clickSuivante()
+            pg = page() ?: return null
+        }
+        var pi = pg.panelInfo()
+        if (pi != null) {
+            if (Tasks.dejaPrise(pg.s.sub(pi.root))) {
+                Bot.log("Tâche déjà prise : on passe à la suivante.", 0)
+                closePanel()
+            } else if (pg.find(RX_COMMENCER) != null || pg.find(RX_VERIFIER) != null || pg.find(RX_CONTINUER) != null) {
+                if (Tasks.estValide(pi.panel)) {
+                    val enCours = (pg.find(RX_CONTINUER) != null || pg.find(RX_VERIFIER) != null) && pg.find(RX_COMMENCER) == null
+                    Bot.log("Panneau lu : " + Tasks.decrire(pi.panel), 0)
+                    return Mission(null, null, enCours, pi.panel)
+                }
+                Bot.log("Tâche écartée : " + Tasks.decrire(pi.panel), 0)
+                closePanel()
+            } else closePanel()
+        }
+
+        pg = page() ?: return null
+        val rows = pg.rows().sortedBy { if (rx("\\b(continuer|en cours)\\b").containsMatchIn(it.text)) 0 else 1 }
+        for (row in rows) {
+            if (row.id in ignorees) continue
+            val enCours = rx("\\b(continuer|en cours)\\b").containsMatchIn(row.text)
+            val type = Tasks.typeActif(row.text, cfg.types)
+            if (type == null) {
+                ignorees.add(row.id)
+                continue
+            }
+            if (typeBloque(type)) continue
+            val pseudo = Regex("@[A-Za-z0-9._]+").find(row.text)?.value
+            if (pseudo != null && !enCours && type == "follow" &&
+                Mem.dejaFait("https://www.instagram.com/${pseudo.removePrefix("@")}/")
+            ) {
+                Bot.log("Déjà fait récemment, sautée : $pseudo", 0)
+                ignorees.add(row.id)
+                continue
+            }
+            status("Ouverture d'une mission")
+            if (!svc.click(row.node)) {
+                ignorees.add(row.id)
+                continue
+            }
+            val lu = waitPanelOrPlace(6000)
+            if (lu is String) {
+                skipTaken(row.id)
+                continue
+            }
+            val info = lu as? PanelInfo
+            if (info == null) {
+                Bot.log("Panneau illisible, ligne sautée : ${pseudo ?: row.id.take(30)}", 2)
+                ignorees.add(row.id)
+                closePanel()
+                continue
+            }
+            val p = info.panel
+            if (Tasks.dejaPrise(info.snap.sub(info.root))) {
+                Bot.log("Tâche déjà prise, sautée : ${pseudo ?: row.id.take(30)}", 0)
+                ignorees.add(row.id)
+                closePanel()
+                continue
+            }
+            if (p.liens.isEmpty()) {
+                Bot.log("Tâche sans lien exploitable, sautée : ${pseudo ?: row.id.take(30)}", 2)
+                ignorees.add(row.id)
+                closePanel()
+                continue
+            }
+            if (p.placesVides) {
+                skipTaken(row.id)
+                continue
+            }
+            if (p.limite) {
+                applyLimit(p, type)
+                ignorees.add(row.id)
+                closePanel()
+                continue
+            }
+            if (!Tasks.estValide(p)) {
+                Bot.log("Tâche écartée : " + Tasks.decrire(p), 0)
+                ignorees.add(row.id)
+                closePanel()
+                continue
+            }
+            Bot.log("Mission retenue" + (if (enCours) " (en cours)" else "") + " : " + Tasks.decrire(p), 0)
+            return Mission(row.id, pseudo, enCours, p)
+        }
+        Bot.log("Aucune mission exploitable dans la liste.", 0)
+        return null
+    }
+
+    // ----------------------------------------------------------------- Instagram
+
+    private suspend fun igNodes(): List<N>? {
+        val s = svc.snap() ?: return null
+        return if (s.pkg == ig) s.nodes else null
+    }
+
+    private suspend fun scrollTop(ns: List<N>) {
+        val z = det.zone(ns)
+        val cx = (z[0] + z[2]) / 2
+        val hh = z[3] - z[1]
+        svc.swipe(cx, z[1] + (hh * 0.35).toInt(), cx, z[1] + (hh * 0.75).toInt(), 200)
+    }
+
+    /** Ouvre la cible dans Instagram et rend les éléments d'écran (ou un code d'erreur). */
+    private suspend fun igOpen(a: Act): Pair<String?, List<N>?> {
+        val pseudo = if (a.action == "follow") a.pseudo?.lowercase() else null
+        fun open(): Boolean {
+            if (a.href.startsWith("tap:")) return false
+            if (pseudo != null && !a.href.contains("/p/") && !a.href.contains("/reel/") && !a.href.contains("/tv/") && !a.href.contains("/stories/")) {
+                if (svc.openUrl("instagram://user?username=$pseudo", ig)) return true
+            }
+            return svc.openUrl(a.href, ig)
+        }
+        suspend fun tapLink(): Boolean {
+            val label = a.href.removePrefix("tap:")
+            val pg = page() ?: return false
+            val pi = pg.panelInfo() ?: return false
+            val node = (listOf(pg.s.nodes[pi.root]) + pg.s.descendants(pi.root))
+                .firstOrNull { it.clickable && pg.s.subNorm(it.idx) == label } ?: return false
+            return svc.click(node)
+        }
+
+        val started = if (a.href.startsWith("tap:")) tapLink() else open()
+        if (!started) {
+            Bot.log("Impossible d'ouvrir Instagram.", 3)
+            return "introuvable" to null
+        }
+        delay((300 * cfg.speed).toLong())
+
+        val end = now() + 18000
+        var sansIg = 0L
+        var relances = 0
+        var essaiIg = 0
+        while (now() < end) {
+            val s = svc.snap()
+            if (s == null) {
+                delay(150)
+                continue
+            }
+            if (s.pkg != ig) {
+                if (sansIg == 0L) sansIg = now()
+                if (now() - sansIg > 1800 && relances < 3) {
+                    relances++
+                    Bot.log("Instagram n'est pas au premier plan : relance $relances/3…", 2)
+                    if (relances >= 2) {
+                        svc.launchPackage(ig)
+                        delay(800)
+                    }
+                    if (a.href.startsWith("tap:")) {
+                        // le navigateur est peut-être revenu devant : on retouche le lien
+                        if (s.pkg == browserPkg) tapLink()
+                    } else open()
+                    sansIg = now()
+                }
+                delay(150)
+                continue
+            }
+            sansIg = 0L
+            essaiIg++
+            val ns = s.nodes
+            val d = det
+            if (d.blocked(ns)) return "bloque" to null
+            if (d.loginScreen(ns)) return "login" to null
+            val pop = d.popup(ns)
+            if (pop != null) {
+                Bot.log("Fenêtre parasite fermée : '${pop.label}'", 0)
+                svc.click(pop)
+                delay(300)
+                continue
+            }
+            if (pseudo != null) {
+                val textes = d.textOf(ns)
+                if (!textes.contains(pseudo)) {
+                    if (essaiIg == 3) open()
+                    if (essaiIg < 8) {
+                        delay(180)
+                        continue
+                    }
+                }
+            }
+            return null to ns
+        }
+        return "echec" to null
+    }
+
+    private suspend fun igDo(a: Act, panel: Panel): String {
+        val (err, ns0) = igOpen(a)
+        if (err != null) return err
+        var ns = ns0 ?: return "echec"
+        val res = when (a.action) {
+            "follow" -> actFollow(ns)
+            "like" -> actLike(a, ns)
+            "comment" -> actComment(panel.commentaire, ns)
+            "save" -> actSave(ns)
+            "vue", "story" -> actView(a.duree, ns)
+            "repost" -> actRepost(ns)
+            else -> "echec"
+        }
+        return res
+    }
+
+    private suspend fun actFollow(ns0: List<N>): String {
+        var ns = ns0
+        var clics = 0
+        var tClic = 0L
+        var scrollFait = false
+        val start = now()
+        val end = now() + 18000
+        while (now() < end) {
+            val (etat, node) = det.follow(ns)
+            var e = etat
+            if (e == null && clics > 0 && det.messageButton(ns)) e = "suivi"
+            if (e == "suivi") return if (clics > 0) "ok" else "deja"
+            if (e == "suivre" && node != null && clics < 3) {
+                if (clics > 0 && now() - tClic < 600) {
+                    delay(150)
+                    ns = igNodes() ?: ns
+                    continue
+                }
+                clics++
+                Bot.log("Appui sur 'Suivre' ($clics/3)…", 0)
+                svc.click(node)
+                tClic = now()
+                delay(500)
+                ns = igNodes() ?: ns
+                continue
+            }
+            val ecoule = now() - (if (tClic > 0) tClic else start)
+            if (e == null && clics == 0) {
+                if (!scrollFait && ecoule >= 1800) {
+                    scrollFait = true
+                    Bot.log("Bouton Suivre introuvable : retour en haut du profil…", 0)
+                    scrollTop(ns)
+                    delay(350)
+                    ns = igNodes() ?: ns
+                    continue
+                }
+                if (scrollFait && ecoule >= 3600) {
+                    Bot.log("Bouton Suivre introuvable. Boutons vus : ${det.buttonsSummary(ns, 8)}", 2)
+                    return "echec"
+                }
+            }
+            delay(200)
+            ns = igNodes() ?: return "echec"
+        }
+        val (etat, _) = det.follow(ns)
+        return if (etat == "suivi" || etat == "suivre" || (clics > 0 && det.messageButton(ns))) "ok" else "echec"
+    }
+
+    private suspend fun actLike(a: Act, ns0: List<N>): String {
+        var ns = ns0
+        val (etat0, node0) = det.like(ns)
+        if (etat0 == "aime") return "deja"
+        val avant = det.likeCounter(ns, node0)
+        if (!det.mediaVisible(ns)) {
+            scrollTop(ns)
+            delay(300)
+            ns = igNodes() ?: return "echec"
+        }
+        val reel = a.href.contains("/reel/") || a.href.contains("/tv/")
+
+        suspend fun confirmed(): Boolean {
+            val end = now() + 1100
+            while (now() < end) {
+                ns = igNodes() ?: return false
+                val (e, n) = det.like(ns)
+                val apres = det.likeCounter(ns, n ?: node0)
+                if (e == "aime" || (avant != null && apres != null && apres > avant)) return true
+                delay(150)
+            }
+            return false
+        }
+
+        // 1) appui direct sur le cœur
+        val (e1, n1) = det.like(ns)
+        if (e1 == "aimer" && n1 != null) {
+            Bot.log("Appui sur le cœur…", 0)
+            svc.click(n1)
+            if (confirmed()) {
+                Bot.log("J'aime CONFIRMÉ.", 1)
+                return "ok"
+            }
+        }
+        // 2) double-appui sur la publication
+        for (tentative in 0 until 2) {
+            ns = igNodes() ?: return "echec"
+            val (x, y) = det.mediaCenter(ns, reel, tentative)
+            Bot.log("Double-appui sur la publication (${tentative + 1}/2)…", 0)
+            svc.doubleTap(x, y)
+            if (confirmed()) {
+                Bot.log("J'aime CONFIRMÉ (double-appui).", 1)
+                return "ok"
+            }
+            val (e, _) = det.like(ns)
+            if (e == "aime") return "ok"
+        }
+        Bot.log("J'aime non confirmé : la tâche sera abandonnée.", 2)
+        return "echec"
+    }
+
+    private suspend fun actComment(texte: String, ns0: List<N>): String {
+        if (texte.isEmpty()) {
+            Bot.log("Commentaire introuvable dans la consigne.", 2)
+            return "echec"
+        }
+        var ns = ns0
+        var field = det.commentField(ns)
+        if (field == null) {
+            val bubble = det.commentBubble(ns) ?: return "echec"
+            svc.click(bubble)
+            delay(600)
+            ns = igNodes() ?: return "echec"
+            field = det.commentField(ns) ?: return "echec"
+        }
+        svc.click(field)
+        delay(400)
+        ns = igNodes() ?: return "echec"
+        field = det.commentField(ns) ?: field
+        var saisi = svc.setText(field, texte)
+        if (!saisi) {
+            svc.copyToClipboard("commentaire", texte)
+            saisi = field.info.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_PASTE)
+        }
+        if (!saisi) {
+            Bot.log("Saisie du commentaire impossible.", 2)
+            return "echec"
+        }
+        delay(500)
+        ns = igNodes() ?: return "echec"
+        val publier = det.publishButton(ns)
+        if (publier == null) {
+            Bot.log("Bouton 'Publier' introuvable. Boutons vus : ${det.buttonsSummary(ns, 8)}", 2)
+            return "echec"
+        }
+        svc.click(publier)
+        delay(900)
+        val apres = igNodes()
+        val attendu = Txt.norm(texte).take(15)
+        if (apres != null && attendu.isNotEmpty() && Txt.norm(det.textOf(apres)).contains(attendu)) {
+            Bot.log("Commentaire publié et retrouvé à l'écran.", 1)
+        } else {
+            Bot.log("Commentaire envoyé.", 0)
+        }
+        return "ok"
+    }
+
+    private suspend fun actSave(ns0: List<N>): String {
+        val (etat, node) = det.save(ns0)
+        if (etat == "enregistre") return "deja"
+        if (node == null) return "echec"
+        svc.click(node)
+        delay(600)
+        val ns = igNodes() ?: return "echec"
+        if (det.save(ns).first == "enregistre") return "ok"
+        Bot.log("Enregistrement non confirmé.", 2)
+        return "echec"
+    }
+
+    private suspend fun actView(duree: Int, ns0: List<N>): String {
+        val d = duree.coerceIn(2, 60)
+        if (!det.mediaVisible(ns0)) {
+            scrollTop(ns0)
+            delay(300)
+            if (igNodes() == null) return "echec"
+        }
+        Bot.log("Visionnage demandé : $d s…", 0)
+        val end = now() + (maxOf(2.0, d * 0.85) * 1000).toLong()
+        while (now() < end) {
+            delay(250)
+            waitIfPaused()
+        }
+        return "ok"
+    }
+
+    private suspend fun actRepost(ns0: List<N>): String {
+        val share = det.shareButton(ns0) ?: return "echec"
+        svc.click(share)
+        delay(700)
+        val ns = igNodes() ?: return "echec"
+        val opt = ns.firstOrNull {
+            it.pkg == ig && it.label in setOf("republier", "repost", "reposter", "reposter sur votre profil")
+        }
+        if (opt != null) {
+            svc.click(opt)
+            delay(800)
+            Bot.log("Republication effectuée.", 1)
+            return "ok"
+        }
+        Bot.log("Option 'Republier' absente : on referme le partage.", 2)
+        svc.back()
+        return "echec"
+    }
+}

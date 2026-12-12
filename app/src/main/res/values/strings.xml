@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PRBot</string>
+    <string name="service_description">PRBot lit l\'écran de ton navigateur et d\'Instagram pour effectuer les tâches PR.SOCIAL à ta place. Aucune donnée n\'est envoyée ailleurs.</string>
+</resources>
