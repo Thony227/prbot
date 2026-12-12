@@ -96,7 +96,7 @@ private class PanelInfo(val root: Int, val panel: Panel, val snap: Snap) {
     }
 }
 
-private val RX_COMMENCER = rx("\\bcommencer\\b")
+private val RX_COMMENCER = rx("\\b(commencer|d[ée]marrer|prendre (la|cette) t[âa]che)\\b")
 private val RX_VERIFIER = rx("\\bv[ée]rifier\\b")
 private val RX_SUIVANTE = rx("t[âa]che suivante")
 private val RX_CONTINUER = rx("^\\s*continuer\\s*$")
@@ -117,6 +117,24 @@ private class Runner(private val svc: BotService) {
     private var echecsEnCours = 0
     private var bannerIgnoreUntil = 0L
     private var lastDebug = 0L
+    private var lastAutoDump = 0L
+
+    /** Enregistre (et copie) l'arbre complet de l'écran, au plus une fois par minute. */
+    private fun autoDump() {
+        if (now() - lastAutoDump < 60_000) return
+        lastAutoDump = now()
+        try {
+            val txt = svc.dumpAll()
+            File(svc.filesDir, "dump.txt").writeText(txt)
+            try {
+                svc.copyToClipboard("PRBot diagnostic", txt)
+            } catch (_: Throwable) {
+            }
+            Bot.log("Dump de l'écran enregistré (${txt.length} car.) : onglet tools > COPY LAST.", 1)
+        } catch (e: Throwable) {
+            Bot.log("Dump impossible : ${e.message}", 2)
+        }
+    }
 
     // ----------------------------------------------------------------- utilitaires
 
@@ -255,7 +273,7 @@ private class Runner(private val svc: BotService) {
         fun rows(): List<Row> {
             val cands = s.nodes.filter { it.clickable && it.enabled && isWeb(it) }
                 .map { it to s.subNorm(it.idx) }
-                .filter { (_, st) -> st.length in 12..260 && Tasks.type(st) != null }
+                .filter { (_, st) -> st.length in 12..260 && Tasks.type(st) != null && rx("places?\\s*:|\\$\\s*\\d").containsMatchIn(st) }
             val ids = cands.map { it.first.idx }.toSet()
             return cands.filter { (n, _) -> s.descendants(n.idx).none { it.idx in ids } }
                 .map { (n, st) -> Row(st.take(90), st, n) }
@@ -980,11 +998,14 @@ private class Runner(private val svc: BotService) {
                 continue
             }
             status("Ouverture d'une mission")
-            if (!svc.click(row.node)) {
-                ignorees.add(row.id)
-                continue
+            svc.click(row.node)
+            var lu = waitPanelOrPlace(2800)
+            if (lu == null) {
+                // Le clic "accessibilité" n'a rien ouvert : on touche l'écran à la place.
+                Bot.log("Panneau non ouvert : appui tactile sur la ligne.", 0)
+                svc.tap(row.node.cx, row.node.cy)
+                lu = waitPanelOrPlace(4500)
             }
-            val lu = waitPanelOrPlace(6000)
             if (lu is String) {
                 skipTaken(row.id)
                 continue
@@ -992,7 +1013,12 @@ private class Runner(private val svc: BotService) {
             val info = lu as? PanelInfo
             if (info == null) {
                 Bot.log("Panneau illisible, ligne sautée : ${pseudo ?: row.id.take(30)}", 2)
-                page()?.let { Bot.log("  ligne = « ${row.text.take(70)} » ; boutons vus : ${it.sample(10)}", 2) }
+                page()?.let { pgx ->
+                    val tail = (if (pgx.s.nodes.isEmpty()) emptyList() else pgx.s.lines(0)).takeLast(14).joinToString(" | ") { it.take(40) }
+                    Bot.log("  ligne = « ${row.text.take(70)} »", 2)
+                    Bot.log("  fin de page : $tail", 2)
+                }
+                autoDump()
                 ignorees.add(row.id)
                 closePanel()
                 continue
