@@ -84,7 +84,7 @@ object Engine {
     }
 }
 
-private enum class R { OK, FAIL, SKIP, NONE, LOGIN, BLOCKED }
+private enum class Res { OK, FAIL, SKIP, NONE, LOGIN, BLOCKED }
 
 private class Mission(val id: String?, val pseudo: String?, val enCours: Boolean, val panel: Panel)
 
@@ -116,6 +116,7 @@ private class Runner(private val svc: BotService) {
     private val hourStamps = ArrayDeque<Long>()
     private var echecsEnCours = 0
     private var bannerIgnoreUntil = 0L
+    private var lastDebug = 0L
 
     // ----------------------------------------------------------------- utilitaires
 
@@ -232,6 +233,16 @@ private class Runner(private val svc: BotService) {
             return null
         }
 
+        /** Vrai pour le contenu de la page web ; faux pour l'interface de Chrome (onglets, barre d'adresse, menu). */
+        fun isWeb(n: N): Boolean = n.id.isEmpty() || !n.id.startsWith(n.pkg.lowercase() + ":id/")
+
+        /** Échantillon de boutons visibles de la page, pour le journal de diagnostic. */
+        fun sample(max: Int = 14): String {
+            val l = s.nodes.filter { isWeb(it) && it.buttonLike && it.label.isNotEmpty() }
+                .map { s.subNorm(it.idx).take(32) }.distinct().take(max)
+            return if (l.isEmpty()) "(aucun)" else l.joinToString(" | ")
+        }
+
         fun igHref(n: N): String? {
             for (str in listOf(n.url, n.text, n.desc)) {
                 if (str.isEmpty()) continue
@@ -242,7 +253,7 @@ private class Runner(private val svc: BotService) {
         }
 
         fun rows(): List<Row> {
-            val cands = s.nodes.filter { it.clickable && it.enabled }
+            val cands = s.nodes.filter { it.clickable && it.enabled && isWeb(it) }
                 .map { it to s.subNorm(it.idx) }
                 .filter { (_, st) -> st.length in 12..260 && Tasks.type(st) != null }
             val ids = cands.map { it.first.idx }.toSet()
@@ -453,14 +464,14 @@ private class Runner(private val svc: BotService) {
             } catch (e: Throwable) {
                 Bot.log("Erreur sur cette tâche : ${e.javaClass.simpleName} ${e.message?.take(120)}", 3)
                 CrashLog.write(e, "processOne")
-                R.FAIL
+                Res.FAIL
             }
             when (res) {
-                R.LOGIN -> {
+                Res.LOGIN -> {
                     Bot.log("Instagram demande une connexion : connecte-toi puis relance.", 3)
                     return
                 }
-                R.BLOCKED -> {
+                Res.BLOCKED -> {
                     blocages++
                     stat { it.copy(blocks = it.blocks + 1) }
                     if (blocages >= 3) {
@@ -469,11 +480,11 @@ private class Runner(private val svc: BotService) {
                     }
                     longPause("Instagram limite temporairement les actions", 180.0, 360.0)
                 }
-                R.NONE -> {
+                Res.NONE -> {
                     rafraichissements++
                     refreshUntilTask(rafraichissements)
                 }
-                R.FAIL -> {
+                Res.FAIL -> {
                     echecs++
                     stat { it.copy(fail = it.fail + 1) }
                     if (echecs >= 6) {
@@ -492,11 +503,11 @@ private class Runner(private val svc: BotService) {
                         pause(0.5, 1.0)
                     }
                 }
-                R.SKIP -> {
+                Res.SKIP -> {
                     stat { it.copy(skipped = it.skipped + 1) }
                     pause(0.1, 0.3)
                 }
-                R.OK -> {
+                Res.OK -> {
                     echecs = 0
                     reinits = 0
                     blocages = 0
@@ -563,11 +574,11 @@ private class Runner(private val svc: BotService) {
 
     // ----------------------------------------------------------------- une tâche
 
-    private suspend fun processOne(): R {
-        if (!ensureBrowser()) return R.FAIL
-        if (!cfg.testMode && resumePending()) return R.OK
+    private suspend fun processOne(): Res {
+        if (!ensureBrowser()) return Res.FAIL
+        if (!cfg.testMode && resumePending()) return Res.OK
 
-        val mission = openMission() ?: return R.NONE
+        val mission = openMission() ?: return Res.NONE
         var panel = mission.panel
         var enCours = mission.enCours
         val journal = ArrayList<String>()
@@ -578,25 +589,25 @@ private class Runner(private val svc: BotService) {
             Bot.log("[TEST] Actions prévues : " + (acts.joinToString(", ") { "${it.action} ${it.href.substringAfter("instagram.com")}" }.ifEmpty { "aucune" }), 1)
             mission.id?.let { ignorees.add(it) }
             closePanel()
-            return R.SKIP
+            return Res.SKIP
         }
 
         if (panel.preuve) {
             Bot.log("Tâche avec capture d'écran obligatoire : non gérée dans cette version, sautée.", 2)
             mission.id?.let { ignorees.add(it) }
             closePanel()
-            return R.SKIP
+            return Res.SKIP
         }
 
-        suspend fun abandon(annuler: Boolean = false): R {
+        suspend fun abandon(annuler: Boolean = false): Res {
             if (annuler) cancelTask()
             mission.id?.let { ignorees.add(it) }
             closePanel()
             pause(0.1, 0.2)
-            return R.SKIP
+            return Res.SKIP
         }
 
-        suspend fun echec(): R {
+        suspend fun echec(): Res {
             Bot.log("Actions faites : " + journal.joinToString(", ").ifEmpty { "aucune" }, 2)
             if (enCours && mission.id == null) {
                 echecsEnCours++
@@ -605,14 +616,14 @@ private class Runner(private val svc: BotService) {
                     bannerIgnoreUntil = now() + 180_000
                     echecsEnCours = 0
                     abandon(annuler = true)
-                    return R.FAIL
+                    return Res.FAIL
                 }
             }
             abandon()
-            return R.FAIL
+            return Res.FAIL
         }
 
-        var pg = page() ?: return R.FAIL
+        var pg = page() ?: return Res.FAIL
         if (!enCours && pg.find(RX_COMMENCER) != null) {
             val liens = panel.liens
             if (liens.isNotEmpty() && liens.all { Mem.dejaFait(it.href) }) {
@@ -638,13 +649,13 @@ private class Runner(private val svc: BotService) {
         if (lu is String) {
             Bot.log("Toutes les places sont déjà prises : tâche suivante.", 0)
             skipTaken(mission.id)
-            return R.SKIP
+            return Res.SKIP
         }
         if (lu is PanelInfo) panel = lu.panel
         if (panel.placesVides) {
             Bot.log("Toutes les places sont déjà prises : tâche suivante.", 0)
             skipTaken(mission.id)
-            return R.SKIP
+            return Res.SKIP
         }
         if (panel.limite) {
             applyLimit(panel, panel.type)
@@ -671,7 +682,7 @@ private class Runner(private val svc: BotService) {
                         if (panel.placesVides) {
                             Bot.log("Plus de place : tâche suivante.", 0)
                             skipTaken(mission.id)
-                            return R.SKIP
+                            return Res.SKIP
                         }
                         if (panel.limite) {
                             applyLimit(panel, panel.type)
@@ -689,11 +700,11 @@ private class Runner(private val svc: BotService) {
                     when (res) {
                         "login" -> {
                             returnBrowser()
-                            return R.LOGIN
+                            return Res.LOGIN
                         }
                         "bloque" -> {
                             returnBrowser()
-                            return R.BLOCKED
+                            return Res.BLOCKED
                         }
                     }
                     var resultat = res
@@ -721,7 +732,7 @@ private class Runner(private val svc: BotService) {
                     if (panel.placesVides) {
                         Bot.log("La place a été prise entre-temps : tâche suivante.", 0)
                         skipTaken(mission.id)
-                        return R.SKIP
+                        return Res.SKIP
                     }
                     if (panel.limite) applyLimit(panel, panel.type)
                 }
@@ -747,7 +758,7 @@ private class Runner(private val svc: BotService) {
                         val t = panel.type ?: "autre"
                         s.copy(ok = s.ok + 1, byType = s.byType + (t to ((s.byType[t] ?: 0) + 1)))
                     }
-                    return R.OK
+                    return Res.OK
                 }
                 "suite" -> {
                     enCours = true
@@ -945,7 +956,12 @@ private class Runner(private val svc: BotService) {
         }
 
         pg = page() ?: return null
-        val rows = pg.rows().sortedBy { if (rx("\\b(continuer|en cours)\\b").containsMatchIn(it.text)) 0 else 1 }
+        val rowsRaw = pg.rows()
+        if (rowsRaw.isEmpty() && now() - lastDebug > 20_000) {
+            lastDebug = now()
+            Bot.log("Aucune ligne de tâche lue. Boutons vus sur la page : ${pg.sample()}", 2)
+        }
+        val rows = rowsRaw.sortedBy { if (rx("\\b(continuer|en cours)\\b").containsMatchIn(it.text)) 0 else 1 }
         for (row in rows) {
             if (row.id in ignorees) continue
             val enCours = rx("\\b(continuer|en cours)\\b").containsMatchIn(row.text)
@@ -976,6 +992,7 @@ private class Runner(private val svc: BotService) {
             val info = lu as? PanelInfo
             if (info == null) {
                 Bot.log("Panneau illisible, ligne sautée : ${pseudo ?: row.id.take(30)}", 2)
+                page()?.let { Bot.log("  ligne = « ${row.text.take(70)} » ; boutons vus : ${it.sample(10)}", 2) }
                 ignorees.add(row.id)
                 closePanel()
                 continue
