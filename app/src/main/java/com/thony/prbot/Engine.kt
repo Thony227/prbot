@@ -254,6 +254,9 @@ private class Runner(private val svc: BotService) {
         /** Vrai pour le contenu de la page web ; faux pour l'interface de Chrome (onglets, barre d'adresse, menu). */
         fun isWeb(n: N): Boolean = n.id.isEmpty() || !n.id.startsWith(n.pkg.lowercase() + ":id/")
 
+        /** Nombre de boutons/liens lisibles dans la page web : > 3 = la page est chargée. */
+        fun webCount(): Int = s.nodes.count { isWeb(it) && it.buttonLike && it.label.isNotEmpty() }
+
         /** Échantillon de boutons visibles de la page, pour le journal de diagnostic. */
         fun sample(max: Int = 14): String {
             val l = s.nodes.filter { isWeb(it) && it.buttonLike && it.label.isNotEmpty() }
@@ -559,20 +562,43 @@ private class Runner(private val svc: BotService) {
         while (true) {
             waitIfPaused()
             n++
-            status("Actualisation #$n")
+            status("Attente de tâches (#$n)")
             if (!ensureBrowser()) return
-            refreshPage()
-            waitSnap(4500, 200) { s ->
-                val p = Page(s)
-                p.rows().isNotEmpty() || p.find(RX_COMMENCER) != null || p.find(RX_VERIFIER) != null || p.find(RX_SUIVANTE) != null
+
+            // 1) Laisser la page finir de charger (sans la recharger) : pr.social peut être lent.
+            val loaded = waitSnap(15000, 250) { Page(it).webCount() >= 4 }
+            var pg = page()
+            if (pg != null && taskAvailable(pg)) {
+                Bot.log("Tâche trouvée après $n tour(s) (${(now() - start) / 1000} s).", 0)
+                return
             }
-            val pg = page()
+            if (loaded == null) {
+                Bot.log("Page pas chargée après 15 s : rechargement.", 2)
+                browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
+                delay(5000)
+                continue
+            }
+
+            // 2) Page chargée mais aucune tâche : on la recharge, puis on attend la fin du chargement.
+            if (n <= 4 || n % 5 == 0) {
+                val rr = pg?.rows()?.size ?: -1
+                Bot.log("Aucune tâche exploitable (tour #$n, ${(now() - start) / 1000} s, lignes=$rr) : actualisation.", 0)
+            }
+            if (pg?.panelInfo() != null) closePanel()
+            if (n % 3 == 0) {
+                browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
+            } else {
+                refreshPage()
+            }
+            delay(2500)
+            waitSnap(20000, 250) { Page(it).webCount() >= 4 }
+            delay(600)
+            pg = page()
             if (pg != null && taskAvailable(pg)) {
                 Bot.log("Tâche trouvée après $n actualisation(s) (${(now() - start) / 1000} s).", 0)
                 return
             }
-            if (n % 5 == 1) Bot.log("Aucune tâche : actualisation #$n (${(now() - start) / 1000} s)…", 0)
-            if (n % 8 == 0) browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
+
             if (n % 25 == 0) {
                 ignorees.clear()
                 bannerIgnoreUntil = 0
