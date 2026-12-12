@@ -14,8 +14,8 @@ object Txt {
         (s ?: "").replace('’', '\'').replace(ws, " ").trim().lowercase()
 }
 
-/** Regex Unicode et insensible à la casse (équivalent de re.I en Python). */
-fun rx(p: String): Regex = Regex("(?U)$p", RegexOption.IGNORE_CASE)
+/** Regex insensible à la casse (équivalent de re.I). Pas de drapeau (?U) : Android (ICU) le refuse. */
+fun rx(p: String): Regex = Regex(p, RegexOption.IGNORE_CASE)
 
 data class InstaLink(val href: String, val kind: String, val pseudo: String?)
 

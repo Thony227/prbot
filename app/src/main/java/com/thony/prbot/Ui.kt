@@ -32,23 +32,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -73,13 +62,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -87,34 +79,41 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Palette "terminal" : fond quasi noir, vert néon, cyan, magenta. */
 object C {
-    val bg = Color(0xFF0B0F1A)
-    val surface = Color(0xFF141A2B)
-    val surface2 = Color(0xFF1B2338)
-    val line = Color(0xFF263050)
-    val cyan = Color(0xFF22D3EE)
-    val violet = Color(0xFF8B5CF6)
-    val green = Color(0xFF34D399)
-    val amber = Color(0xFFFBBF24)
-    val red = Color(0xFFF87171)
-    val text = Color(0xFFE6EAF5)
-    val dim = Color(0xFF8A94AD)
+    val bg = Color(0xFF03070A)
+    val surface = Color(0xFF08110F)
+    val surface2 = Color(0xFF0E1D19)
+    val line = Color(0xFF14503F)
+    val green = Color(0xFF00FF9C)
+    val cyan = Color(0xFF00E5FF)
+    val magenta = Color(0xFFFF2E88)
+    val amber = Color(0xFFFFB800)
+    val red = Color(0xFFFF4D4D)
+    val text = Color(0xFFCFFFEA)
+    val dim = Color(0xFF5F8F7F)
 }
+
+private val Mono = FontFamily.Monospace
+private val sharp = RoundedCornerShape(3.dp)
 
 @Composable
 fun PrBotTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = C.cyan,
-            secondary = C.violet,
+            primary = C.green,
+            secondary = C.cyan,
             background = C.bg,
             surface = C.surface,
             onBackground = C.text,
             onSurface = C.text,
             onPrimary = Color.Black,
         ),
-        content = content,
-    )
+    ) {
+        ProvideTextStyle(TextStyle(fontFamily = Mono, color = C.text)) {
+            content()
+        }
+    }
 }
 
 @Composable
@@ -123,28 +122,31 @@ fun AppRoot() {
     Scaffold(
         containerColor = C.bg,
         bottomBar = {
-            NavigationBar(containerColor = C.surface) {
-                val items = listOf("Accueil", "Journal", "Réglages", "Outils")
-                val icons = listOf(Icons.Filled.Home, Icons.Filled.Menu, Icons.Filled.Settings, Icons.Filled.Build)
-                items.forEachIndexed { i, label ->
-                    NavigationBarItem(
-                        selected = tab == i,
-                        onClick = { tab = i },
-                        icon = { Icon(icons[i], contentDescription = label) },
-                        label = { Text(label, fontSize = 11.sp) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color.Black,
-                            selectedTextColor = C.cyan,
-                            indicatorColor = C.cyan,
-                            unselectedIconColor = C.dim,
-                            unselectedTextColor = C.dim,
-                        ),
-                    )
+            Column(Modifier.background(C.surface)) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(C.line))
+                Row(Modifier.fillMaxWidth()) {
+                    listOf("~/home", "logs", "config", "tools").forEachIndexed { i, label ->
+                        val sel = tab == i
+                        Column(
+                            Modifier.weight(1f).clickable { tab = i }.padding(vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                (if (sel) "> " else "") + label,
+                                color = if (sel) C.green else C.dim,
+                                fontSize = 13.sp,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Box(Modifier.width(26.dp).height(2.dp).background(if (sel) C.green else Color.Transparent))
+                        }
+                    }
                 }
             }
         },
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad).background(C.bg)) {
+            Scanlines()
             when (tab) {
                 0 -> HomeScreen()
                 1 -> JournalScreen()
@@ -153,6 +155,96 @@ fun AppRoot() {
             }
         }
     }
+}
+
+/** Fines lignes horizontales discrètes (effet écran CRT). */
+@Composable
+fun Scanlines() {
+    Canvas(Modifier.fillMaxSize()) {
+        val step = 4.dp.toPx()
+        var y = 0f
+        while (y < size.height) {
+            drawLine(Color(0x0800FF9C), Offset(0f, y), Offset(size.width, y), 1f)
+            y += step
+        }
+    }
+}
+
+@Composable
+fun Cursor(color: Color = C.green, size: TextUnit = 24.sp) {
+    val t = rememberInfiniteTransition(label = "cur")
+    val a by t.animateFloat(0f, 1f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "a")
+    Text("_", color = color.copy(alpha = if (a > 0.5f) 1f else 0f), fontSize = size, fontWeight = FontWeight.Black)
+}
+
+// ============================================================================ briques
+
+@Composable
+fun TermBox(title: String, accent: Color = C.green, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Column(modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        Text("┌─[ ${title.uppercase()} ]", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Column(
+            Modifier.fillMaxWidth().clip(sharp).background(C.surface)
+                .border(1.dp, accent.copy(alpha = 0.45f), sharp).padding(12.dp),
+        ) { content() }
+    }
+}
+
+@Composable
+fun TermButton(label: String, color: Color = C.green, enabled: Boolean = true, onClick: () -> Unit) {
+    val c = if (enabled) color else C.dim
+    Box(
+        Modifier.clip(sharp).background(c.copy(alpha = 0.10f)).border(1.dp, c.copy(alpha = 0.8f), sharp)
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
+    ) { Text("[ $label ]", color = c, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+}
+
+@Composable
+fun Tag(text: String, color: Color) {
+    Box(Modifier.clip(sharp).border(1.dp, color.copy(alpha = 0.7f), sharp).padding(horizontal = 8.dp, vertical = 3.dp)) {
+        Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+fun Metric(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    Column(
+        modifier.clip(sharp).background(C.surface).border(1.dp, color.copy(alpha = 0.4f), sharp).padding(10.dp),
+    ) {
+        Text(label, color = C.dim, fontSize = 10.sp)
+        Spacer(Modifier.height(2.dp))
+        Text(value, color = color, fontSize = 22.sp, fontWeight = FontWeight.Black)
+    }
+}
+
+fun fmtDur(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    val h = s / 3600
+    val m = (s % 3600) / 60
+    val sec = s % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%02d:%02d".format(m, sec)
+}
+
+fun asciiBar(frac: Float, width: Int = 20): String {
+    val f = frac.coerceIn(0f, 1f)
+    val n = (f * width).toInt()
+    return "█".repeat(n) + "░".repeat(width - n)
+}
+
+private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+private fun lvlColor(level: Int) = when (level) {
+    1 -> C.green
+    2 -> C.amber
+    3 -> C.red
+    else -> C.text
+}
+
+private fun lvlTag(level: Int) = when (level) {
+    1 -> "ok  "
+    2 -> "warn"
+    3 -> "err "
+    else -> "info"
 }
 
 // ============================================================================ ACCUEIL
@@ -165,6 +257,7 @@ fun HomeScreen() {
     val serviceOn by Bot.serviceOn.collectAsState()
     val status by Bot.status.collectAsState()
     val stats by Bot.stats.collectAsState()
+    val logs by Bot.logs.collectAsState()
     val cfg by Cfg.state.collectAsState()
     var tick by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -174,242 +267,201 @@ fun HomeScreen() {
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("PRBot", fontSize = 28.sp, fontWeight = FontWeight.Black, color = C.text)
-                Text("Automatisation PR.SOCIAL × Instagram", fontSize = 12.sp, color = C.dim)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("> PRBOT", fontSize = 26.sp, fontWeight = FontWeight.Black, color = C.green)
+                    Cursor()
+                }
+                Text("pr.social × instagram :: autopilot v1.0", fontSize = 11.sp, color = C.dim)
             }
-            Pill(
-                text = if (serviceOn) "Service actif" else "Service inactif",
-                color = if (serviceOn) C.green else C.red,
-            )
+            Tag(if (serviceOn) "SERVICE:ON" else "SERVICE:OFF", if (serviceOn) C.green else C.red)
         }
 
-        Spacer(Modifier.height(22.dp))
-        PowerButton(running = running, paused = paused) {
-            when {
-                !serviceOn -> ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                running -> Engine.stop()
-                else -> Engine.start(ctx)
+        Spacer(Modifier.height(18.dp))
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            PowerButton(running = running, paused = paused, serviceOn = serviceOn) {
+                when {
+                    !serviceOn -> ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    running -> Engine.stop()
+                    else -> Engine.start(ctx)
+                }
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
         Text(
             when {
-                !serviceOn -> "Active le service d'accessibilité"
-                running && paused -> "En pause"
-                running -> "En marche"
-                else -> "Touche pour démarrer"
+                !serviceOn -> "$ accessibility --enable   # requis"
+                running && paused -> "$ state: PAUSED"
+                running -> "$ state: RUNNING"
+                else -> "$ state: IDLE   # touche pour lancer"
             },
-            fontSize = 20.sp, fontWeight = FontWeight.Bold,
-            color = if (running) C.cyan else C.text,
+            color = if (running) C.green else C.dim, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
         )
         Text(
-            if (running) status else if (cfg.testMode) "Mode test activé : aucune action réelle" else "Prêt",
-            fontSize = 13.sp, color = C.dim, textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 4.dp),
+            if (running) "> $status" else if (cfg.testMode) "> mode test : aucune action reelle" else "> ready",
+            color = C.dim, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(top = 2.dp), textAlign = TextAlign.Center,
         )
         if (running) {
             Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = { Engine.togglePause() },
-                shape = RoundedCornerShape(50),
-            ) { Text(if (paused) "Reprendre" else "Mettre en pause", color = C.text) }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                TermButton(if (paused) "RESUME" else "PAUSE", C.amber) { Engine.togglePause() }
+            }
         }
 
         if (!serviceOn) {
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
             SetupCard(ctx)
         }
 
-        Spacer(Modifier.height(22.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("Validées", stats.ok.toString(), C.green, Modifier.weight(1f))
-            StatCard("Échecs", stats.fail.toString(), C.red, Modifier.weight(1f))
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Metric("OK", stats.ok.toString(), C.green, Modifier.weight(1f))
+            Metric("FAIL", stats.fail.toString(), C.red, Modifier.weight(1f))
+            Metric("SKIP", stats.skipped.toString(), C.amber, Modifier.weight(1f))
+            Metric("UPTIME", if (stats.startedAt > 0 && running) fmtDur(tick - stats.startedAt) else "--:--", C.cyan, Modifier.weight(1f))
         }
         Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatCard("Ignorées", stats.skipped.toString(), C.amber, Modifier.weight(1f))
-            StatCard(
-                "Durée",
-                if (stats.startedAt > 0 && running) fmtDur(tick - stats.startedAt) else "—",
-                C.violet, Modifier.weight(1f),
+
+        TermBox("rate-limit / heure", C.cyan) {
+            val frac = stats.hour.toFloat() / cfg.maxPerHour.coerceAtLeast(1)
+            Text("[${asciiBar(frac, 22)}]", color = C.cyan, fontSize = 13.sp)
+            Text(
+                "${stats.hour}/${cfg.maxPerHour} actions  (${(frac * 100).toInt()}%)   blocks=${stats.blocks}",
+                color = C.dim, fontSize = 11.sp,
             )
         }
 
-        Spacer(Modifier.height(16.dp))
-        Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface).padding(16.dp)
-        ) {
-            Column {
-                Row(Modifier.fillMaxWidth()) {
-                    Text("Cette heure", color = C.dim, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    Text("${stats.hour} / ${cfg.maxPerHour}", color = C.text, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-                Spacer(Modifier.height(8.dp))
-                val frac = (stats.hour.toFloat() / cfg.maxPerHour.coerceAtLeast(1)).coerceIn(0f, 1f)
-                Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)).background(C.surface2)) {
-                    Box(
-                        Modifier.fillMaxWidth(frac).height(10.dp).clip(RoundedCornerShape(50))
-                            .background(Brush.horizontalGradient(listOf(C.cyan, C.violet)))
-                    )
+        TermBox("live feed", C.green) {
+            val last = logs.takeLast(9)
+            if (last.isEmpty()) {
+                Text("(aucun evenement)", color = C.dim, fontSize = 11.sp)
+            } else {
+                last.forEach { l ->
+                    Row(Modifier.padding(vertical = 1.dp)) {
+                        Text(timeFmt.format(Date(l.t)), color = C.dim, fontSize = 10.sp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(l.msg, color = lvlColor(l.level), fontSize = 11.sp, lineHeight = 14.sp)
+                    }
                 }
             }
         }
 
         if (stats.byType.isNotEmpty()) {
-            Spacer(Modifier.height(16.dp))
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface).padding(16.dp)) {
-                Column {
-                    Text("Par type", color = C.dim, fontSize = 13.sp)
-                    Spacer(Modifier.height(8.dp))
-                    stats.byType.entries.sortedByDescending { it.value }.forEach { (k, v) ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                            Text(Tasks.TYPE_LABELS[k] ?: k, color = C.text, modifier = Modifier.weight(1f))
-                            Text(v.toString(), color = C.cyan, fontWeight = FontWeight.Bold)
-                        }
+            TermBox("par type", C.magenta) {
+                stats.byType.entries.sortedByDescending { it.value }.forEach { (k, v) ->
+                    val name = (Tasks.TYPE_LABELS[k] ?: k).lowercase()
+                    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+                        Text(name.padEnd(14, '.'), color = C.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Text(v.toString(), color = C.magenta, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
 
         if (!running) {
-            Spacer(Modifier.height(16.dp))
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface).padding(16.dp)) {
-                Column {
-                    Text("Avant de démarrer", color = C.text, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "1. Ouvre pr.social dans Chrome et connecte-toi.\n" +
-                            "2. Vérifie qu'Instagram est connecté.\n" +
-                            "3. Reviens ici et touche le bouton. PRBot bascule tout seul entre Chrome et Instagram.\n" +
-                            "4. La pastille en haut de l'écran : touche = pause, appui long = arrêt.",
-                        color = C.dim, fontSize = 13.sp, lineHeight = 19.sp,
-                    )
-                }
+            TermBox("avant de lancer", C.amber) {
+                Text(
+                    "1) ouvre pr.social dans Chrome (connecte)\n" +
+                        "2) instagram connecte\n" +
+                        "3) touche le bouton ci-dessus\n" +
+                        "4) pastille en haut : touche=pause, appui long=stop",
+                    color = C.dim, fontSize = 12.sp, lineHeight = 18.sp,
+                )
             }
         }
-        Spacer(Modifier.height(24.dp))
-    }
-}
-
-fun fmtDur(ms: Long): String {
-    val s = (ms / 1000).coerceAtLeast(0)
-    val h = s / 3600
-    val m = (s % 3600) / 60
-    val sec = s % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%02d:%02d".format(m, sec)
-}
-
-@Composable
-fun Pill(text: String, color: Color) {
-    Row(
-        Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.14f))
-            .border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(50))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
-        Spacer(Modifier.width(7.dp))
-        Text(text, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-fun StatCard(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
-    Column(
-        modifier.clip(RoundedCornerShape(20.dp)).background(C.surface).padding(16.dp),
-    ) {
-        Text(label, color = C.dim, fontSize = 12.sp)
-        Spacer(Modifier.height(4.dp))
-        Text(value, color = color, fontSize = 30.sp, fontWeight = FontWeight.Black)
+        Spacer(Modifier.height(16.dp))
     }
 }
 
 @Composable
 fun SetupCard(ctx: Context) {
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface)
-            .border(1.dp, C.amber.copy(alpha = 0.5f), RoundedCornerShape(20.dp)).padding(16.dp),
-    ) {
-        Text("Une seule étape de configuration", color = C.amber, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(6.dp))
+    TermBox("setup requis", C.amber) {
         Text(
-            "Android doit autoriser PRBot à lire l'écran et à toucher à ta place.\n\n" +
-                "Réglages > Accessibilité > Applications installées (ou Services téléchargés) > PRBot > Activer.\n\n" +
-                "Si Android bloque l'option : Réglages > Applications > PRBot > ⋮ > « Autoriser les paramètres restreints », puis recommence.",
-            color = C.dim, fontSize = 13.sp, lineHeight = 19.sp,
+            "PRBot doit pouvoir lire l'ecran et toucher a ta place.\n\n" +
+                "Reglages > Accessibilite > Applications installees > PRBot > Activer.\n\n" +
+                "Si l'option est grisee : Reglages > Applications > PRBot > ⋮ > \"Autoriser les parametres restreints\", puis recommence.",
+            color = C.dim, fontSize = 12.sp, lineHeight = 18.sp,
         )
-        Spacer(Modifier.height(12.dp))
-        Button(
-            onClick = { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
-            colors = ButtonDefaults.buttonColors(containerColor = C.amber, contentColor = Color.Black),
-            shape = RoundedCornerShape(14.dp),
-        ) { Text("Ouvrir les réglages d'accessibilité", fontWeight = FontWeight.Bold) }
+        Spacer(Modifier.height(10.dp))
+        TermButton("OUVRIR ACCESSIBILITE", C.amber) {
+            ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
     }
 }
 
 @Composable
-fun PowerButton(running: Boolean, paused: Boolean, onClick: () -> Unit) {
+fun PowerButton(running: Boolean, paused: Boolean, serviceOn: Boolean, onClick: () -> Unit) {
     val inf = rememberInfiniteTransition(label = "pw")
-    val angle by inf.animateFloat(
-        0f, 360f, infiniteRepeatable(tween(3200, easing = LinearEasing)), label = "angle",
-    )
-    val glow by inf.animateFloat(
-        0.35f, 0.85f, infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glow",
-    )
-    Box(
-        Modifier.size(210.dp).clip(CircleShape).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
+    val angle by inf.animateFloat(0f, 360f, infiniteRepeatable(tween(7000, easing = LinearEasing)), label = "angle")
+    val angle2 by inf.animateFloat(360f, 0f, infiniteRepeatable(tween(11000, easing = LinearEasing)), label = "angle2")
+    val glow by inf.animateFloat(0.25f, 0.75f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glow")
+    val accent = when {
+        !serviceOn -> C.red
+        running && paused -> C.amber
+        running -> C.green
+        else -> C.cyan
+    }
+    val label = when {
+        !serviceOn -> "SETUP"
+        running && paused -> "PAUSE"
+        running -> "STOP"
+        else -> "START"
+    }
+    val live = running && !paused
+    Box(Modifier.size(230.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val c = center
             val r = size.minDimension / 2f
-            val live = running && !paused
             drawCircle(
                 brush = Brush.radialGradient(
-                    listOf((if (running) C.cyan else C.violet).copy(alpha = if (live) glow * 0.45f else 0.16f), Color.Transparent),
+                    listOf(accent.copy(alpha = if (live) glow * 0.35f else 0.10f), Color.Transparent),
                     center = c, radius = r,
                 ),
                 radius = r,
             )
             rotate(if (live) angle else 0f, c) {
                 drawCircle(
-                    brush = Brush.sweepGradient(listOf(C.cyan, C.violet, C.cyan), center = c),
-                    radius = r * 0.78f,
-                    center = c,
-                    style = Stroke(width = 9.dp.toPx()),
+                    color = accent.copy(alpha = 0.9f), radius = r * 0.92f, center = c,
+                    style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(26f, 16f))),
                 )
             }
-            drawCircle(color = C.surface, radius = r * 0.69f, center = c)
-            drawCircle(color = C.surface2, radius = r * 0.62f, center = c)
-
-            val ic = if (running) C.cyan else C.text
-            val sw = 9.dp.toPx()
-            if (running && paused) {
-                val h = r * 0.30f
-                drawLine(ic, Offset(c.x - r * 0.10f, c.y - h), Offset(c.x - r * 0.10f, c.y + h), sw, StrokeCap.Round)
-                drawLine(ic, Offset(c.x + r * 0.10f, c.y - h), Offset(c.x + r * 0.10f, c.y + h), sw, StrokeCap.Round)
-            } else {
-                val ir = r * 0.30f
-                drawArc(
-                    color = ic, startAngle = -55f, sweepAngle = 290f, useCenter = false,
-                    topLeft = Offset(c.x - ir, c.y - ir + r * 0.04f), size = Size(ir * 2, ir * 2),
-                    style = Stroke(width = sw, cap = StrokeCap.Round),
+            rotate(if (live) angle2 else 0f, c) {
+                drawCircle(
+                    color = accent.copy(alpha = 0.5f), radius = r * 0.80f, center = c,
+                    style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 10f))),
                 )
-                drawLine(ic, Offset(c.x, c.y - ir * 1.15f), Offset(c.x, c.y - ir * 0.1f), sw, StrokeCap.Round)
             }
+            drawCircle(color = C.surface, radius = r * 0.68f, center = c)
+            drawCircle(color = accent.copy(alpha = 0.9f), radius = r * 0.68f, center = c, style = Stroke(width = 2.dp.toPx()))
+            // viseur
+            val len = r * 0.12f
+            val o = r * 0.96f
+            for ((dx, dy) in listOf(0f to -1f, 0f to 1f, -1f to 0f, 1f to 0f)) {
+                drawLine(
+                    accent, Offset(c.x + dx * o, c.y + dy * o), Offset(c.x + dx * (o - len), c.y + dy * (o - len)),
+                    3.dp.toPx(), StrokeCap.Square,
+                )
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label, color = accent, fontSize = 30.sp, fontWeight = FontWeight.Black)
+            Text(
+                when {
+                    !serviceOn -> "service off"
+                    live -> "running..."
+                    running -> "paused"
+                    else -> "tap to run"
+                },
+                color = C.dim, fontSize = 11.sp,
+            )
         }
     }
 }
 
 // ============================================================================ JOURNAL
-
-private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
 @Composable
 fun JournalScreen() {
@@ -419,32 +471,28 @@ fun JournalScreen() {
     LaunchedEffect(logs.size) {
         if (logs.isNotEmpty()) state.scrollToItem(logs.size - 1)
     }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    Column(Modifier.fillMaxSize().padding(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Journal", fontSize = 24.sp, fontWeight = FontWeight.Black, color = C.text, modifier = Modifier.weight(1f))
-            SmallBtn("Copier") { copyText(ctx, "PRBot journal", CrashLog.readLog().ifEmpty { logs.joinToString("\n") { it.msg } }) }
-            Spacer(Modifier.width(8.dp))
-            SmallBtn("Partager") { shareText(ctx, CrashLog.readLog().ifEmpty { logs.joinToString("\n") { it.msg } }) }
-            Spacer(Modifier.width(8.dp))
-            SmallBtn("Vider") { Bot.logs.value = emptyList() }
+            Text("> logs", fontSize = 20.sp, fontWeight = FontWeight.Black, color = C.green, modifier = Modifier.weight(1f))
+            TermButton("COPY", C.cyan) { copyText(ctx, "PRBot journal", CrashLog.readLog().ifEmpty { logs.joinToString("\n") { it.msg } }) }
+            Spacer(Modifier.width(6.dp))
+            TermButton("SHARE", C.cyan) { shareText(ctx, CrashLog.readLog().ifEmpty { logs.joinToString("\n") { it.msg } }) }
+            Spacer(Modifier.width(6.dp))
+            TermButton("CLR", C.red) { Bot.logs.value = emptyList() }
         }
         Spacer(Modifier.height(10.dp))
-        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp)).background(C.surface)) {
+        Box(Modifier.fillMaxSize().clip(sharp).background(Color.Black).border(1.dp, C.line, sharp)) {
             if (logs.isEmpty()) {
-                Text("Rien pour l'instant.", color = C.dim, modifier = Modifier.align(Alignment.Center))
+                Text("$ _  (journal vide)", color = C.dim, modifier = Modifier.align(Alignment.Center), fontSize = 12.sp)
             } else {
-                LazyColumn(state = state, contentPadding = PaddingValues(12.dp)) {
+                LazyColumn(state = state, contentPadding = PaddingValues(10.dp)) {
                     items(logs) { l ->
-                        val col = when (l.level) {
-                            1 -> C.green
-                            2 -> C.amber
-                            3 -> C.red
-                            else -> C.text
-                        }
-                        Row(Modifier.padding(vertical = 2.dp)) {
-                            Text(timeFmt.format(Date(l.t)), color = C.dim, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                            Spacer(Modifier.width(8.dp))
-                            Text(l.msg, color = col, fontSize = 12.sp, fontFamily = FontFamily.Monospace, lineHeight = 16.sp)
+                        Row(Modifier.padding(vertical = 1.dp)) {
+                            Text(timeFmt.format(Date(l.t)), color = C.dim, fontSize = 10.sp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("[${lvlTag(l.level)}]", color = lvlColor(l.level), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(6.dp))
+                            Text(l.msg, color = lvlColor(l.level), fontSize = 11.sp, lineHeight = 15.sp)
                         }
                     }
                 }
@@ -453,18 +501,10 @@ fun JournalScreen() {
     }
 }
 
-@Composable
-fun SmallBtn(label: String, onClick: () -> Unit) {
-    Box(
-        Modifier.clip(RoundedCornerShape(50)).background(C.surface2).clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-    ) { Text(label, color = C.cyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-}
-
 fun copyText(ctx: Context, label: String, text: String) {
     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cm.setPrimaryClip(ClipData.newPlainText(label, text))
-    android.widget.Toast.makeText(ctx, "Copié", android.widget.Toast.LENGTH_SHORT).show()
+    android.widget.Toast.makeText(ctx, "Copie", android.widget.Toast.LENGTH_SHORT).show()
 }
 
 fun shareText(ctx: Context, text: String) {
@@ -481,104 +521,108 @@ fun shareText(ctx: Context, text: String) {
 fun SettingsScreen() {
     val cfg by Cfg.state.collectAsState()
     val running by Bot.running.collectAsState()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("Réglages", fontSize = 24.sp, fontWeight = FontWeight.Black, color = C.text)
-        Spacer(Modifier.height(14.dp))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
+        Text("> config", fontSize = 20.sp, fontWeight = FontWeight.Black, color = C.green)
+        Spacer(Modifier.height(12.dp))
 
-        Section("Vitesse") {
+        TermBox("profil de vitesse", C.cyan) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Prudent", "Normal", "Rapide").forEachIndexed { i, label ->
+                listOf("SAFE", "NORMAL", "TURBO").forEachIndexed { i, label ->
                     val sel = cfg.profile == i
                     Box(
-                        Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                            .background(if (sel) C.cyan else C.surface2)
+                        Modifier.weight(1f).clip(sharp)
+                            .background(if (sel) C.cyan else Color.Transparent)
+                            .border(1.dp, C.cyan, sharp)
                             .clickable { Cfg.update { it.copy(profile = i) } }
-                            .padding(vertical = 12.dp),
+                            .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center,
-                    ) { Text(label, color = if (sel) Color.Black else C.text, fontWeight = FontWeight.Bold) }
+                    ) { Text(label, color = if (sel) Color.Black else C.cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                 }
             }
             Spacer(Modifier.height(6.dp))
             Text(
                 when (cfg.profile) {
-                    0 -> "Délais allongés : le plus discret."
-                    2 -> "Délais courts : plus de tâches, plus de risque de blocage Instagram."
-                    else -> "Équilibre entre vitesse et discrétion."
+                    0 -> "delais x1.6 : le plus discret"
+                    2 -> "delais x0.55 : plus de taches, plus de risque de blocage"
+                    else -> "delais x1.0 : equilibre"
                 },
-                color = C.dim, fontSize = 12.sp,
+                color = C.dim, fontSize = 11.sp,
             )
         }
 
-        Section("Limites") {
-            SliderRow("Actions max par heure", cfg.maxPerHour, 20, 220) { v -> Cfg.update { it.copy(maxPerHour = v) } }
-            SliderRow("Pause longue toutes les N tâches", cfg.pauseEvery, 3, 40) { v -> Cfg.update { it.copy(pauseEvery = v) } }
-            SliderRow("Pause longue mini (s)", cfg.longPauseMin, 5, 120) { v ->
+        TermBox("limites", C.amber) {
+            SliderRow("max actions / heure", cfg.maxPerHour, 20, 220) { v -> Cfg.update { it.copy(maxPerHour = v) } }
+            SliderRow("pause longue toutes les N taches", cfg.pauseEvery, 3, 40) { v -> Cfg.update { it.copy(pauseEvery = v) } }
+            SliderRow("pause longue min (s)", cfg.longPauseMin, 5, 120) { v ->
                 Cfg.update { it.copy(longPauseMin = v, longPauseMax = maxOf(it.longPauseMax, v + 1)) }
             }
-            SliderRow("Pause longue maxi (s)", cfg.longPauseMax, 6, 180) { v ->
+            SliderRow("pause longue max (s)", cfg.longPauseMax, 6, 180) { v ->
                 Cfg.update { it.copy(longPauseMax = v, longPauseMin = minOf(it.longPauseMin, v - 1)) }
             }
         }
 
-        Section("Types de tâches") {
+        TermBox("modules actifs", C.green) {
             Tasks.ALL_TYPES.forEach { t ->
                 val on = t in cfg.types
-                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(Tasks.TYPE_LABELS[t] ?: t, color = C.text, modifier = Modifier.weight(1f))
+                Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        (if (on) "[x] " else "[ ] ") + (Tasks.TYPE_LABELS[t] ?: t).lowercase(),
+                        color = if (on) C.green else C.dim, fontSize = 13.sp, modifier = Modifier.weight(1f),
+                    )
                     Switch(
                         checked = on,
                         onCheckedChange = { v -> Cfg.update { it.copy(types = if (v) it.types + t else it.types - t) } },
-                        colors = SwitchDefaults.colors(checkedTrackColor = C.cyan, checkedThumbColor = Color.Black),
+                        colors = neonSwitch(),
                     )
                 }
             }
         }
 
-        Section("Comportement") {
-            SwitchRow("Mode test", "Lit les tâches et affiche ce qui serait fait, sans rien toucher sur Instagram.", cfg.testMode) { v ->
+        TermBox("comportement", C.magenta) {
+            SwitchRow("mode test (dry-run)", "lit les taches et affiche ce qui serait fait, sans rien toucher sur Instagram.", cfg.testMode) { v ->
                 Cfg.update { it.copy(testMode = v) }
             }
-            SwitchRow("Pastille flottante", "Petit indicateur par-dessus les autres applis (pause / arrêt) et écran gardé allumé.", cfg.overlay) { v ->
+            SwitchRow("pastille flottante", "indicateur par-dessus les autres applis (pause/arret) + ecran garde allume.", cfg.overlay) { v ->
                 Cfg.update { it.copy(overlay = v) }
             }
         }
 
-        Section("Adresse de PR.SOCIAL") {
+        TermBox("cible", C.cyan) {
             OutlinedTextField(
                 value = cfg.siteUrl,
                 onValueChange = { v -> Cfg.update { it.copy(siteUrl = v.trim()) } },
                 singleLine = true,
+                textStyle = TextStyle(fontFamily = Mono, fontSize = 12.sp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = C.cyan, unfocusedBorderColor = C.line, cursorColor = C.cyan,
+                    focusedTextColor = C.text, unfocusedTextColor = C.text,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (running) {
-            Text("Certains réglages s'appliquent dès la prochaine tâche.", color = C.dim, fontSize = 12.sp)
-        }
-        Spacer(Modifier.height(20.dp))
+        if (running) Text("# certains reglages s'appliquent a la prochaine tache", color = C.dim, fontSize = 11.sp)
+        Spacer(Modifier.height(16.dp))
     }
 }
 
 @Composable
-fun Section(title: String, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(RoundedCornerShape(20.dp)).background(C.surface).padding(16.dp)) {
-        Text(title, color = C.cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        Spacer(Modifier.height(10.dp))
-        content()
-    }
-}
+fun neonSwitch() = SwitchDefaults.colors(
+    checkedTrackColor = C.green, checkedThumbColor = Color.Black,
+    uncheckedTrackColor = C.surface2, uncheckedThumbColor = C.dim, uncheckedBorderColor = C.line,
+)
 
 @Composable
 fun SliderRow(label: String, value: Int, min: Int, max: Int, onChange: (Int) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Row(Modifier.fillMaxWidth()) {
-            Text(label, color = C.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            Text(value.toString(), color = C.cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text(label, color = C.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text(value.toString(), color = C.amber, fontWeight = FontWeight.Bold, fontSize = 12.sp)
         }
         Slider(
             value = value.toFloat(),
             onValueChange = { onChange(it.toInt().coerceIn(min, max)) },
             valueRange = min.toFloat()..max.toFloat(),
-            colors = SliderDefaults.colors(thumbColor = C.cyan, activeTrackColor = C.cyan, inactiveTrackColor = C.surface2),
+            colors = SliderDefaults.colors(thumbColor = C.amber, activeTrackColor = C.amber, inactiveTrackColor = C.surface2),
         )
     }
 }
@@ -586,14 +630,11 @@ fun SliderRow(label: String, value: Int, min: Int, max: Int, onChange: (Int) -> 
 @Composable
 fun SwitchRow(title: String, desc: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, color = C.text, fontWeight = FontWeight.SemiBold)
-            Text(desc, color = C.dim, fontSize = 12.sp, lineHeight = 16.sp)
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, color = C.text, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text(desc, color = C.dim, fontSize = 11.sp, lineHeight = 15.sp)
         }
-        Switch(
-            checked = checked, onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = C.cyan, checkedThumbColor = Color.Black),
-        )
+        Switch(checked = checked, onCheckedChange = onChange, colors = neonSwitch())
     }
 }
 
@@ -605,68 +646,62 @@ fun ToolsScreen() {
     val serviceOn by Bot.serviceOn.collectAsState()
     var memCount by remember { mutableIntStateOf(Mem.taille()) }
     var dumpInfo by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("Outils", fontSize = 24.sp, fontWeight = FontWeight.Black, color = C.text)
-        Spacer(Modifier.height(14.dp))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
+        Text("> tools", fontSize = 20.sp, fontWeight = FontWeight.Black, color = C.green)
+        Spacer(Modifier.height(12.dp))
 
-        Section("Diagnostic de l'écran") {
+        TermBox("dump ecran (diagnostic)", C.cyan) {
             Text(
-                "Capture ce que PRBot « voit » à l'écran (textes, boutons). Touche un bouton, puis ouvre en moins de quelques secondes " +
-                    "la page à capturer (pr.social avec une tâche ouverte, ou une publication / un profil Instagram). " +
-                    "Le résultat est copié : colle-le dans la conversation pour que je puisse ajuster la lecture.",
-                color = C.dim, fontSize = 12.sp, lineHeight = 17.sp,
+                "Capture ce que PRBot lit a l'ecran (arbre d'accessibilite). Lance un dump, puis ouvre en quelques " +
+                    "secondes la page voulue (pr.social avec une tache ouverte, ou un profil / une publication Instagram). " +
+                    "Le resultat est copie : colle-le dans la conversation.",
+                color = C.dim, fontSize = 11.sp, lineHeight = 16.sp,
             )
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { Engine.dumpLater(ctx, 6) },
-                    enabled = serviceOn,
-                    colors = ButtonDefaults.buttonColors(containerColor = C.cyan, contentColor = Color.Black),
-                    shape = RoundedCornerShape(14.dp),
-                ) { Text("Capturer dans 6 s") }
-                OutlinedButton(onClick = { Engine.dumpLater(ctx, 15) }, enabled = serviceOn, shape = RoundedCornerShape(14.dp)) {
-                    Text("dans 15 s", color = C.text)
-                }
+                TermButton("DUMP +6s", C.cyan, serviceOn) { Engine.dumpLater(ctx, 6) }
+                TermButton("DUMP +15s", C.cyan, serviceOn) { Engine.dumpLater(ctx, 15) }
             }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SmallBtn("Copier la dernière capture") {
+                TermButton("COPY LAST", C.green) {
                     val f = java.io.File(ctx.filesDir, "dump.txt")
                     if (f.exists()) {
                         copyText(ctx, "PRBot diagnostic", f.readText())
-                        dumpInfo = "${f.length()} octets"
-                    } else dumpInfo = "Aucune capture"
+                        dumpInfo = "${f.length()} octets copies"
+                    } else dumpInfo = "aucun dump"
                 }
-                SmallBtn("Partager") {
+                TermButton("SHARE", C.green) {
                     val f = java.io.File(ctx.filesDir, "dump.txt")
                     if (f.exists()) shareText(ctx, f.readText())
                 }
             }
-            if (dumpInfo.isNotEmpty()) Text(dumpInfo, color = C.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            if (dumpInfo.isNotEmpty()) Text("# $dumpInfo", color = C.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
         }
 
-        Section("Mémoire anti-doublon") {
-            Text("$memCount cibles retenues (6 h). PRBot évite de refaire la même cible.", color = C.dim, fontSize = 13.sp)
+        TermBox("memoire anti-doublon", C.magenta) {
+            Text("$memCount cibles retenues (6 h)", color = C.dim, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
-            SmallBtn("Vider la mémoire") {
+            TermButton("FLUSH", C.magenta) {
                 Mem.vider()
                 memCount = Mem.taille()
             }
         }
 
-        Section("Journal complet") {
-            Text("Le journal est aussi enregistré dans un fichier, utile pour comprendre un problème après coup.", color = C.dim, fontSize = 13.sp)
+        TermBox("journal fichier", C.amber) {
+            Text("Le journal est aussi ecrit dans un fichier pour comprendre un probleme apres coup.", color = C.dim, fontSize = 11.sp)
             Spacer(Modifier.height(8.dp))
-            SmallBtn("Partager le journal") { shareText(ctx, CrashLog.readLog().ifEmpty { "(vide)" }) }
+            TermButton("SHARE LOG", C.amber) { shareText(ctx, CrashLog.readLog().ifEmpty { "(vide)" }) }
         }
 
-        Section("À propos") {
+        TermBox("about", C.green) {
             Text(
-                "PRBot 1.0 — service d'accessibilité Android. Les données restent sur ton téléphone.\n" +
-                    "Instagram peut limiter un compte qui agit trop vite : garde des limites raisonnables.",
-                color = C.dim, fontSize = 13.sp, lineHeight = 18.sp,
+                "PRBot 1.0 :: service d'accessibilite Android.\n" +
+                    "Donnees 100% locales.\n" +
+                    "# Instagram peut limiter un compte qui agit trop vite : garde des limites raisonnables.",
+                color = C.dim, fontSize = 11.sp, lineHeight = 16.sp,
             )
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
     }
 }
