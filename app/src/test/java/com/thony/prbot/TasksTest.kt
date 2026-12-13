@@ -45,6 +45,7 @@ class TasksTest {
         assertEquals(15, Tasks.duree("Regardez la vidéo pendant 15 secondes"))
         assertEquals(90, Tasks.duree("Regardez la vidéo pendant 1 minute 30 secondes"))
         assertEquals(120, Tasks.duree("Regardez la vidéo pendant 2 minutes"))
+        assertEquals(5400, Tasks.duree("Regardez la vidéo pendant 1 h 30"))
         assertEquals(15, Tasks.duree("Regardez la vidéo en entier"))
         assertEquals(5, Tasks.duree("Regardez la vidéo"))
     }

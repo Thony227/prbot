@@ -1837,7 +1837,7 @@ private class Runner(private val svc: BotService) {
     }
 
     private suspend fun actView(duree: Int, ns0: List<N>): String {
-        val d = duree.coerceIn(2, 600)
+        val d = duree.coerceIn(2, 14_400)
         var ns = ns0
         if (!det.mediaVisible(ns)) {
             scrollTop(ns)

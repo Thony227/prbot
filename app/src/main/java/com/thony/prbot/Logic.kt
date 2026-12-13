@@ -137,9 +137,12 @@ object Tasks {
     fun duree(texte: String): Int {
         val t = Txt.norm(texte)
         val h = rx("(\\d{1,2})\\s*(?:h\\b|heures?|hours?)").find(t)?.groupValues?.get(1)?.toInt() ?: 0
-        val m = rx("(\\d{1,2})\\s*(?:min|minutes?)").find(t)?.groupValues?.get(1)?.toInt() ?: 0
+        var m = rx("(\\d{1,2})\\s*(?:min|minutes?)").find(t)?.groupValues?.get(1)?.toInt() ?: 0
         val s = rx("(\\d{1,3})\\s*(?:s\\b|sec(?:onde)?s?\\b|seconds?\\b)").find(t)?.groupValues?.get(1)?.toInt() ?: 0
-        if (h > 0 || m > 0 || s > 0) return (h * 3600 + m * 60 + s).coerceIn(2, 600)
+        if (h > 0 && m == 0 && s == 0) {
+            rx("\\d{1,2}\\s*h(?:eures?|hours?)?\\s*(\\d{1,2})\\b").find(t)?.let { m = it.groupValues[1].toInt() }
+        }
+        if (h > 0 || m > 0 || s > 0) return (h * 3600 + m * 60 + s).coerceIn(2, 14_400)
         if (rx("jusqu'[àa] la fin|en entier|enti[èe]rement|jusqu'au bout").containsMatchIn(t)) return 15
         return 5
     }
