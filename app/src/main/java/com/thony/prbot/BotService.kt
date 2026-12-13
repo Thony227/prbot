@@ -123,7 +123,11 @@ class BotService : AccessibilityService() {
                                             true, false, false, true, false, Rect(box), null)
                                     }
                                 }.mapIndexed { index, n ->
-                                    N(index + base.nodes.size, -1, 0, n.pkg, n.cls, n.id, n.text, n.desc, n.url,
+                                    val parent = base.nodes
+                                        .filter { it.r.contains(n.r.centerX(), n.r.centerY()) }
+                                        .minByOrNull { it.w.toLong() * it.h.toLong() }?.idx ?: -1
+                                    val depth = if (parent >= 0) base.nodes[parent].depth + 1 else 0
+                                    N(index + base.nodes.size, parent, depth, n.pkg, n.cls, n.id, n.text, n.desc, n.url,
                                         true, false, false, true, false, n.r, null)
                                 }
                                 if (cont.isActive) cont.resume(found)
