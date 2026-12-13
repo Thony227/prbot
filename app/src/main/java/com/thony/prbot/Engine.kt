@@ -1344,37 +1344,16 @@ private class Runner(private val svc: BotService) {
                         Bot.log("Capture d'écran jointe à la tâche.", 1)
                     }
                     clics++
-                    Bot.log("[8/9] Je touche Vérifier.", 0)
-                    if (!clickBtn(RX_VERIFIER, "Vérifier")) continue
-                    val fin = now() + 6000
-                    var apres: String? = null
-                    while (now() < fin) {
-                        waitIfPaused()
-                        val pg = page()
-                        apres = pg?.let { stateOf(it) }
-                        if (apres == "suivante" || apres == "etape") break
-                        if (pg != null && pg.panelInfo() == null && pg.find(RX_VERIFIER) == null) break
-                        delay(200)
-                    }
-                    if (apres == "suivante") {
+                    Bot.log("[8/9] Je touche Vérifier une seule fois : aucune attente de validation distante.", 0)
+                    if (!clickBtn(RX_VERIFIER, "Vérifier")) return "a_verifier"
+                    Bot.log("Soumission envoyée. Recherche immédiate de « Tâche suivante »…", 0)
+                    val nextButton = waitSnap(8000, 120) { Page(it).find(RX_SUIVANTE) != null }
+                    if (nextButton != null) {
                         val next = clickNext()
                         return if (next == "pending" || next == "prise") next else "a_verifier"
                     }
-                    if (apres == "etape") return "suite"
-                    val pg = page()
-                    if (pg != null && pg.panelInfo() == null && pg.find(RX_VERIFIER) == null) {
-                        Bot.log("Le panneau a disparu après Vérifier. Recherche du bouton « Tâche suivante » obligatoire…", 1)
-                        val nextButton = waitSnap(5000, 150) { Page(it).find(RX_SUIVANTE) != null }
-                        if (nextButton != null) {
-                            val next = clickNext()
-                            return if (next == "pending" || next == "prise") next else "a_verifier"
-                        }
-                        Bot.log("Le bouton « Tâche suivante » n'est pas apparu : je n'invente pas de clic.", 2)
-                        return "a_verifier"
-                    }
-                    Bot.log("Vérification pas encore acceptée ($clics/3), nouvel essai…", 0)
-                    delay(600)
-                    continue
+                    Bot.log("Le bouton « Tâche suivante » n'est pas encore visible. Aucune seconde vérification n'est envoyée.", 2)
+                    return "a_verifier"
                 }
                 "etape" -> return "suite"
                 "banniere" -> {
