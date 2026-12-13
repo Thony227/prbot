@@ -531,7 +531,7 @@ fun SettingsScreen() {
 
         TermBox("vitesse", C.cyan) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("SAFE" to 62, "NORMAL" to 100, "TURBO" to 182).forEach { (label, pct) ->
+                listOf("SAFE" to 62, "NORMAL" to 100, "TURBO" to 300).forEach { (label, pct) ->
                     val sel = cfg.speedPct == pct
                     Box(
                         Modifier.weight(1f).clip(sharp)
