@@ -96,7 +96,7 @@ class MainActivity : android.app.Activity() {
         if (isFinishing || isDestroyed || web != null) return
         try {
             val container = findViewById<FrameLayout>(R.id.web_container)
-            val w = WebView(applicationContext).also { view ->
+            val w = WebView(this).also { view ->
                 view.layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
