@@ -34,6 +34,8 @@ enum class BotActivity { IDLE, READING, NAVIGATING, ACTION, VERIFYING, SUCCESS, 
 object Bot {
     val running = MutableStateFlow(false)
     val paused = MutableStateFlow(false)
+    val pauseStartedAt = MutableStateFlow(0L)
+    val pausedDuration = MutableStateFlow(0L)
     val serviceOn = MutableStateFlow(false)
     val status = MutableStateFlow("Prêt")
     val activity = MutableStateFlow(BotActivity.IDLE)

@@ -2,6 +2,7 @@ package com.thony.prbot
 
 import android.content.Context
 import android.os.PowerManager
+import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,8 @@ object Engine {
         }
         Bot.running.value = true
         Bot.paused.value = false
+        Bot.pauseStartedAt.value = 0L
+        Bot.pausedDuration.value = 0L
         Bot.activity.value = BotActivity.READING
         job = scope.launch {
             try {
@@ -47,6 +50,8 @@ object Engine {
             } finally {
                 Bot.running.value = false
                 Bot.paused.value = false
+                Bot.pauseStartedAt.value = 0L
+                Bot.pausedDuration.value = 0L
                 Bot.status.value = "Arrêté"
                 Bot.activity.value = BotActivity.IDLE
                 try {
@@ -63,6 +68,14 @@ object Engine {
 
     fun togglePause() {
         val pause = !Bot.paused.value
+        val instant = SystemClock.elapsedRealtime()
+        if (pause) {
+            Bot.pauseStartedAt.value = instant
+        } else {
+            val started = Bot.pauseStartedAt.value
+            if (started > 0L) Bot.pausedDuration.value += (instant - started).coerceAtLeast(0L)
+            Bot.pauseStartedAt.value = 0L
+        }
         Bot.paused.value = pause
         Bot.activity.value = if (pause) BotActivity.PAUSED else BotActivity.READING
         Bot.status.value = if (pause) "En pause" else "Reprise"
@@ -177,7 +190,12 @@ private class Runner(private val svc: BotService) {
 
     private fun stat(f: (Stats) -> Stats) = Bot.stats.update(f)
 
-    private fun now() = System.currentTimeMillis()
+    private fun now(): Long {
+        val instant = SystemClock.elapsedRealtime()
+        val pauseEnCours = if (Bot.paused.value && Bot.pauseStartedAt.value > 0L)
+            (instant - Bot.pauseStartedAt.value).coerceAtLeast(0L) else 0L
+        return instant - Bot.pausedDuration.value - pauseEnCours
+    }
 
     private fun markDetected(id: String) {
         if (detectedIds.add(id)) stat { it.copy(detected = it.detected + 1) }
@@ -196,11 +214,21 @@ private class Runner(private val svc: BotService) {
         status("Reprise")
     }
 
+    /** Temporisation active : le temps écoulé pendant une pause n'est pas consommé. */
+    private suspend fun activeDelay(durationMs: Long) {
+        var remaining = durationMs.coerceAtLeast(0L)
+        while (remaining > 0L) {
+            waitIfPaused()
+            val before = now()
+            delay(minOf(remaining, 100L))
+            remaining = (remaining - (now() - before).coerceAtLeast(0L)).coerceAtLeast(0L)
+        }
+    }
+
     /** Pause aléatoire (secondes), mise à l'échelle par le profil de vitesse. */
     private suspend fun pause(min: Double, max: Double = min) {
         val s = (if (max > min) Random.nextDouble(min, max) else min) * cfg.speed
-        delay((s * 1000).toLong().coerceAtLeast(40))
-        waitIfPaused()
+        activeDelay((s * 1000).toLong().coerceAtLeast(40))
     }
 
     private suspend fun longPause(reason: String, minS: Double, maxS: Double) {
@@ -219,6 +247,7 @@ private class Runner(private val svc: BotService) {
     private suspend fun waitSnap(timeoutMs: Long, stepMs: Long = 120, cond: (Snap) -> Boolean): Snap? {
         val end = now() + timeoutMs
         while (now() < end) {
+            waitIfPaused()
             val revision = Bot.screenRevision.value
             val s = svc.snap()
             if (s != null && cond(s)) return s
@@ -1120,6 +1149,7 @@ private class Runner(private val svc: BotService) {
         // Le bouton est parfois grisé quelques secondes : on attend qu'il s'active.
         val end = now() + 12000
         while (now() < end) {
+            waitIfPaused()
             val pg = page()
             val n = pg?.find(RX_COMMENCER, 40, enabledOnly = true)
             if (n != null && n.enabled) break
@@ -1142,6 +1172,7 @@ private class Runner(private val svc: BotService) {
     private suspend fun waitPanelOrPlace(timeoutMs: Long): Any? {
         val end = now() + timeoutMs
         while (now() < end) {
+            waitIfPaused()
             val s = svc.snap()
             if (s != null && s.pkg != ig && s.pkg != own) {
                 val pg = Page(s)
@@ -1225,6 +1256,7 @@ private class Runner(private val svc: BotService) {
             val end = now() + if (essai == 1) 4500 else 2500
             var etat: String? = null
             while (now() < end && etat == null) {
+                waitIfPaused()
                 etat = page()?.let { stateOf(it) }
                 if (etat == null) delay(150)
             }
@@ -1250,6 +1282,7 @@ private class Runner(private val svc: BotService) {
                     val fin = now() + 6000
                     var apres: String? = null
                     while (now() < fin) {
+                        waitIfPaused()
                         val pg = page()
                         apres = pg?.let { stateOf(it) }
                         if (apres == "suivante" || apres == "etape") break
@@ -1493,6 +1526,7 @@ private class Runner(private val svc: BotService) {
         var relances = 0
         var essaiIg = 0
         while (now() < end) {
+            waitIfPaused()
             val s = svc.snap()
             if (s == null) {
                 delay(150)
@@ -1569,6 +1603,7 @@ private class Runner(private val svc: BotService) {
         val start = now()
         val end = now() + cfg.actionMax * 100L
         while (now() < end) {
+            waitIfPaused()
             val (etat, node) = det.follow(ns)
             var e = etat
             if (e == null && clics > 0 && det.messageButton(ns)) e = "suivi"
@@ -1615,6 +1650,7 @@ private class Runner(private val svc: BotService) {
             // La publication met un moment à s'afficher : on attend que le cœur soit lisible.
             val fin = now() + 7000
             while (now() < fin) {
+                waitIfPaused()
                 delay(250)
                 ns = igNodes() ?: break
                 if (det.like(ns).first != null) break
@@ -1633,6 +1669,7 @@ private class Runner(private val svc: BotService) {
         suspend fun confirmed(): Boolean {
             val end = now() + 1100
             while (now() < end) {
+                waitIfPaused()
                 ns = igNodes() ?: return false
                 val (e, n) = det.like(ns)
                 val apres = det.likeCounter(ns, n ?: node0)
@@ -1678,6 +1715,7 @@ private class Runner(private val svc: BotService) {
         if (det.commentField(ns) == null && det.commentBubble(ns) == null) {
             val fin = now() + 7000
             while (now() < fin) {
+                waitIfPaused()
                 delay(250)
                 ns = igNodes() ?: break
                 if (det.commentField(ns) != null || det.commentBubble(ns) != null) break
@@ -1715,6 +1753,7 @@ private class Runner(private val svc: BotService) {
         val attendu = Txt.norm(texte).take(15)
         val fin = now() + 5000
         while (now() < fin) {
+            waitIfPaused()
             val apres = igNodes() ?: return "incertain"
             if (attendu.isNotEmpty() && Txt.norm(det.textOf(apres)).contains(attendu)) {
                 Bot.log("Commentaire publié et retrouvé à l'écran.", 1)
@@ -1770,6 +1809,7 @@ private class Runner(private val svc: BotService) {
             if (!click(opt)) return "echec"
             val fin = now() + 3500
             while (now() < fin) {
+                waitIfPaused()
                 val apres = igNodes() ?: break
                 val texte = Txt.norm(det.textOf(apres))
                 if (rx("annuler la republication|remove repost|repost added|vous avez republi[ée]").containsMatchIn(texte)) {
