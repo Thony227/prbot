@@ -1793,7 +1793,7 @@ private class Runner(private val svc: BotService) {
         if (!saisi) {
             waitIfPaused()
             svc.copyToClipboard("commentaire", texte)
-            saisi = field.info.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_PASTE)
+            saisi = field.info?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_PASTE) == true
         }
         if (!saisi) {
             Bot.log("Saisie du commentaire impossible.", 2)
