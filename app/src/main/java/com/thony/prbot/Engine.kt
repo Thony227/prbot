@@ -173,7 +173,10 @@ private class Runner(private val svc: BotService) {
     /** Pause aléatoire (secondes), mise à l'échelle par le profil de vitesse. */
     private suspend fun pause(min: Double, max: Double = min) {
         val s = (if (max > min) Random.nextDouble(min, max) else min) * cfg.speed
-        delay((s * 1000).toLong().coerceAtLeast(40))
+        // Les petites pauses de confort ne doivent pas ralentir chaque mission.
+        // Les longues pauses de protection restent gérées séparément par longPause().
+        val ms = (s * 1000).toLong().coerceAtLeast(40)
+        delay(if (max <= 2.0) ms.coerceAtMost(180) else ms)
         waitIfPaused()
     }
 
@@ -1483,7 +1486,7 @@ private class Runner(private val svc: BotService) {
         while (now() < finLien && !touche) {
             waitIfPaused()
             touche = tapLink()
-            if (!touche) delay(400)
+            if (!touche) delay(160)
         }
         if (!touche) {
             Bot.log("[4/9] Le lien Instagram n'est pas affiché dans pr.social : je n'ouvre pas Instagram.", 2)
@@ -1587,7 +1590,7 @@ private class Runner(private val svc: BotService) {
                 Bot.log("Appui sur 'Suivre' ($clics/3)…", 0)
                 click(node)
                 tClic = now()
-                delay(500)
+                delay(280)
                 ns = igNodes() ?: ns
                 continue
             }
