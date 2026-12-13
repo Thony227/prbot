@@ -24,35 +24,43 @@ object Bridge {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var paused = false
     @Volatile private var stopped = false
-    private val runMonitor = Object()
+    private val runLock = java.util.concurrent.locks.ReentrantLock()
+    private val runChanged = runLock.newCondition()
 
     @JvmStatic fun isPaused(): Boolean = paused
     @JvmStatic fun isStopped(): Boolean = stopped
 
     @JvmStatic fun setPaused(value: Boolean) {
-        synchronized(runMonitor) {
+        runLock.lock()
+        try {
             if (!stopped) paused = value
-            if (!paused) runMonitor.notifyAll()
+            if (!paused) runChanged.signalAll()
+        } finally {
+            runLock.unlock()
         }
     }
 
     @JvmStatic fun setStopped(value: Boolean) {
-        synchronized(runMonitor) {
+        runLock.lock()
+        try {
             stopped = value
             if (value) paused = false
-            runMonitor.notifyAll()
+            runChanged.signalAll()
+        } finally {
+            runLock.unlock()
         }
     }
 
     @JvmStatic fun awaitIfRunning(): Boolean {
-        synchronized(runMonitor) {
-            while (paused && !stopped) {
-                try { runMonitor.wait(500) } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return false
-                }
-            }
+        runLock.lock()
+        try {
+            while (paused && !stopped) runChanged.await()
             return !stopped
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return false
+        } finally {
+            runLock.unlock()
         }
     }
 
