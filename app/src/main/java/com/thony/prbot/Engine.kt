@@ -647,11 +647,7 @@ private class Runner(private val svc: BotService) {
                     blocages = 0
                     valides++
                     Bot.log("Tâche validée (#$valides).", 1)
-                    if (cfg.pauseEvery > 0 && valides % cfg.pauseEvery == 0) {
-                        longPause("Palier configuré de $valides tâches", cfg.longPauseMin.toDouble(), cfg.longPauseMax.toDouble().coerceAtLeast(cfg.longPauseMin + 1.0))
-                    } else if (cfg.betweenMin > 0 || cfg.betweenMax > 0) {
-                        pause(cfg.betweenMin / 10.0, maxOf(cfg.betweenMax, cfg.betweenMin) / 10.0)
-                    }
+
                 }
             }
         }
@@ -1187,7 +1183,7 @@ private class Runner(private val svc: BotService) {
             if (n != null && n.enabled) break
             delay(120)
         }
-        delay((cfg.startDelay * 100 * cfg.speed.coerceAtLeast(0.4)).toLong())
+
         if (!clickBtn(RX_COMMENCER, "Commencer", 6000)) return false
         Bot.log("[3/9] Bouton Commencer touché.", 0)
         // Si le bouton est toujours actif après 2,5 s, l'appui n'a pas pris : on réessaie une fois.
