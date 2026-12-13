@@ -323,7 +323,9 @@ fun HomeScreen() {
             Metric("SKIP", stats.skipped.toString(), C.amber, Modifier.weight(1f))
             Metric("UPTIME", if (stats.startedAt > 0 && running) fmtDur(tick - stats.startedAt) else "--:--", C.cyan, Modifier.weight(1f))
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
+        Text("gains estimes cette session : $" + "%.4f".format(stats.earned), color = C.green, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+        Spacer(Modifier.height(10.dp))
 
         TermBox("rate-limit / heure", C.cyan) {
             val frac = stats.hour.toFloat() / cfg.maxPerHour.coerceAtLeast(1)
@@ -525,29 +527,43 @@ fun SettingsScreen() {
         Text("> config", fontSize = 20.sp, fontWeight = FontWeight.Black, color = C.green)
         Spacer(Modifier.height(12.dp))
 
-        TermBox("profil de vitesse", C.cyan) {
+        TermBox("vitesse", C.cyan) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("SAFE", "NORMAL", "TURBO").forEachIndexed { i, label ->
-                    val sel = cfg.profile == i
+                listOf("SAFE" to 62, "NORMAL" to 100, "TURBO" to 182).forEach { (label, pct) ->
+                    val sel = cfg.speedPct == pct
                     Box(
                         Modifier.weight(1f).clip(sharp)
                             .background(if (sel) C.cyan else Color.Transparent)
                             .border(1.dp, C.cyan, sharp)
-                            .clickable { Cfg.update { it.copy(profile = i) } }
+                            .clickable { Cfg.update { it.copy(speedPct = pct) } }
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) { Text(label, color = if (sel) Color.Black else C.cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                 }
             }
             Spacer(Modifier.height(6.dp))
+            SliderRow("vitesse globale (%)", cfg.speedPct, 40, 300) { v -> Cfg.update { it.copy(speedPct = v) } }
             Text(
-                when (cfg.profile) {
-                    0 -> "delais x1.6 : le plus discret"
-                    2 -> "delais x0.55 : plus de taches, plus de risque de blocage"
-                    else -> "delais x1.0 : equilibre"
-                },
+                "toutes les pauses sont multipliees par x${"%.2f".format(cfg.speed)}  (plus de % = plus rapide, plus de risque de blocage)",
                 color = C.dim, fontSize = 11.sp,
             )
+        }
+
+        TermBox("attentes (secondes)", C.green) {
+            SecRow("pause entre 2 taches : min", cfg.betweenMin, 0, 200) { v -> Cfg.update { it.copy(betweenMin = v, betweenMax = maxOf(it.betweenMax, v)) } }
+            SecRow("pause entre 2 taches : max", cfg.betweenMax, 0, 300) { v -> Cfg.update { it.copy(betweenMax = v, betweenMin = minOf(it.betweenMin, v)) } }
+            SecRow("avant d'appuyer sur Commencer", cfg.startDelay, 0, 50) { v -> Cfg.update { it.copy(startDelay = v) } }
+            SecRow("attente max du lien Instagram", cfg.linkWait, 30, 300) { v -> Cfg.update { it.copy(linkWait = v) } }
+            SecRow("attente max d'ouverture d'Instagram", cfg.igLoadWait, 80, 450) { v -> Cfg.update { it.copy(igLoadWait = v) } }
+            SecRow("pause avant d'agir dans Instagram", cfg.igSettle, 0, 80) { v -> Cfg.update { it.copy(igSettle = v) } }
+            SecRow("duree max d'une action (suivre)", cfg.actionMax, 80, 450) { v -> Cfg.update { it.copy(actionMax = v) } }
+            SecRow("pause au retour avant Verifier", cfg.verifyDelay, 0, 80) { v -> Cfg.update { it.copy(verifyDelay = v) } }
+            SecRow("delai entre 2 actualisations", cfg.refreshWait, 20, 300) { v -> Cfg.update { it.copy(refreshWait = v) } }
+            SecRow("attente max du chargement de pr.social", cfg.pageLoadWait, 50, 600) { v -> Cfg.update { it.copy(pageLoadWait = v) } }
+            Spacer(Modifier.height(6.dp))
+            TermButton("VALEURS PAR DEFAUT", C.amber) {
+                Cfg.update { Config(types = it.types, browser = it.browser, siteUrl = it.siteUrl, testMode = it.testMode, overlay = it.overlay, igPackage = it.igPackage) }
+            }
         }
 
         TermBox("limites", C.amber) {
@@ -605,8 +621,30 @@ fun SettingsScreen() {
                     if (pkg.isNotEmpty()) Text(pkg.substringAfterLast('.'), color = C.dim, fontSize = 10.sp)
                 }
             }
+            val absents = Browsers.KNOWN.filter { (p, _) -> liste.none { it.first == p } }.values
+            if (absents.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text("# compatibles, non installes : " + absents.joinToString(", "), color = C.dim, fontSize = 10.sp, lineHeight = 14.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("autre navigateur (nom du paquet) :", color = C.text, fontSize = 12.sp)
+            OutlinedTextField(
+                value = cfg.browser,
+                onValueChange = { v -> Cfg.update { it.copy(browser = v.trim()) } },
+                singleLine = true,
+                placeholder = { Text("ex : org.mozilla.firefox", fontSize = 12.sp, color = C.dim) },
+                textStyle = TextStyle(fontFamily = Mono, fontSize = 12.sp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = C.green, unfocusedBorderColor = C.line, cursorColor = C.green,
+                    focusedTextColor = C.text, unfocusedTextColor = C.text,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
             Spacer(Modifier.height(4.dp))
-            Text("# le navigateur ou s'ouvre pr.social (pris en compte au prochain demarrage)", color = C.dim, fontSize = 11.sp)
+            Text(
+                "# pris en compte au prochain demarrage. Opera Mini / UC Browser compressent les pages : le robot peut mal les lire, Chrome et Firefox sont les plus surs.",
+                color = C.dim, fontSize = 11.sp, lineHeight = 15.sp,
+            )
         }
 
         TermBox("cible", C.cyan) {
@@ -645,6 +683,22 @@ fun SliderRow(label: String, value: Int, min: Int, max: Int, onChange: (Int) -> 
             onValueChange = { onChange(it.toInt().coerceIn(min, max)) },
             valueRange = min.toFloat()..max.toFloat(),
             colors = SliderDefaults.colors(thumbColor = C.amber, activeTrackColor = C.amber, inactiveTrackColor = C.surface2),
+        )
+    }
+}
+
+@Composable
+fun SecRow(label: String, tenths: Int, min: Int, max: Int, onChange: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            Text(label, color = C.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text("%.1f s".format(tenths / 10.0), color = C.green, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        }
+        Slider(
+            value = tenths.toFloat(),
+            onValueChange = { onChange(it.toInt().coerceIn(min, max)) },
+            valueRange = min.toFloat()..max.toFloat(),
+            colors = SliderDefaults.colors(thumbColor = C.green, activeTrackColor = C.green, inactiveTrackColor = C.surface2),
         )
     }
 }

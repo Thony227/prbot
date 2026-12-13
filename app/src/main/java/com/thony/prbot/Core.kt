@@ -22,6 +22,7 @@ data class Stats(
     val hour: Int = 0,
     val startedAt: Long = 0L,
     val byType: Map<String, Int> = emptyMap(),
+    val earned: Double = 0.0,
 )
 
 /** État partagé entre le moteur, le service et l'interface. */
@@ -41,7 +42,18 @@ object Bot {
 }
 
 data class Config(
-    val profile: Int = 1,              // 0 prudent, 1 normal, 2 rapide
+    val speedPct: Int = 100,           // 100 = normal ; plus grand = plus rapide
+    // Attentes (en dixièmes de seconde)
+    val betweenMin: Int = 8,           // pause entre deux tâches
+    val betweenMax: Int = 18,
+    val startDelay: Int = 4,           // avant d'appuyer sur Commencer
+    val linkWait: Int = 90,            // attente max du lien Instagram après Commencer
+    val igLoadWait: Int = 180,         // attente max d'ouverture d'Instagram
+    val igSettle: Int = 3,             // pause une fois Instagram ouvert, avant d'agir
+    val actionMax: Int = 180,          // durée max d'une action Instagram (suivre)
+    val verifyDelay: Int = 4,          // pause au retour dans le navigateur, avant Vérifier
+    val refreshWait: Int = 40,         // délai entre deux actualisations quand il n'y a pas de tâche
+    val pageLoadWait: Int = 150,       // attente max du chargement de pr.social
     val maxPerHour: Int = 120,
     val pauseEvery: Int = 10,
     val longPauseMin: Int = 15,
@@ -54,12 +66,7 @@ data class Config(
     val siteUrl: String = "https://pr.social/tasks?net=instagram",
 ) {
     /** Multiplicateur de délais : plus petit = plus rapide. */
-    val speed: Double
-        get() = when (profile) {
-            0 -> 1.6
-            2 -> 0.55
-            else -> 1.0
-        }
+    val speed: Double get() = 100.0 / speedPct.coerceIn(20, 400)
 }
 
 object Cfg {
@@ -70,7 +77,17 @@ object Cfg {
         sp = ctx.getSharedPreferences("prbot_cfg", Context.MODE_PRIVATE)
         val d = Config()
         state.value = Config(
-            profile = sp.getInt("profile", d.profile),
+            speedPct = sp.getInt("speedPct", d.speedPct),
+            betweenMin = sp.getInt("betweenMin", d.betweenMin),
+            betweenMax = sp.getInt("betweenMax", d.betweenMax),
+            startDelay = sp.getInt("startDelay", d.startDelay),
+            linkWait = sp.getInt("linkWait", d.linkWait),
+            igLoadWait = sp.getInt("igLoadWait", d.igLoadWait),
+            igSettle = sp.getInt("igSettle", d.igSettle),
+            actionMax = sp.getInt("actionMax", d.actionMax),
+            verifyDelay = sp.getInt("verifyDelay", d.verifyDelay),
+            refreshWait = sp.getInt("refreshWait", d.refreshWait),
+            pageLoadWait = sp.getInt("pageLoadWait", d.pageLoadWait),
             maxPerHour = sp.getInt("maxPerHour", d.maxPerHour),
             pauseEvery = sp.getInt("pauseEvery", d.pauseEvery),
             longPauseMin = sp.getInt("longPauseMin", d.longPauseMin),
@@ -89,7 +106,17 @@ object Cfg {
         state.value = c
         if (!::sp.isInitialized) return
         sp.edit()
-            .putInt("profile", c.profile)
+            .putInt("speedPct", c.speedPct)
+            .putInt("betweenMin", c.betweenMin)
+            .putInt("betweenMax", c.betweenMax)
+            .putInt("startDelay", c.startDelay)
+            .putInt("linkWait", c.linkWait)
+            .putInt("igLoadWait", c.igLoadWait)
+            .putInt("igSettle", c.igSettle)
+            .putInt("actionMax", c.actionMax)
+            .putInt("verifyDelay", c.verifyDelay)
+            .putInt("refreshWait", c.refreshWait)
+            .putInt("pageLoadWait", c.pageLoadWait)
             .putInt("maxPerHour", c.maxPerHour)
             .putInt("pauseEvery", c.pauseEvery)
             .putInt("longPauseMin", c.longPauseMin)
@@ -206,19 +233,50 @@ object CrashLog {
     }
 }
 
-/** Navigateurs installés (ceux qui savent ouvrir un lien https). */
+/** Navigateurs connus (nom d'affichage) : ceux qui sont installés sont proposés dans la config. */
 object Browsers {
+    val KNOWN = linkedMapOf(
+        "com.android.chrome" to "Chrome",
+        "com.chrome.beta" to "Chrome Beta",
+        "com.chrome.dev" to "Chrome Dev",
+        "org.mozilla.firefox" to "Firefox",
+        "org.mozilla.firefox_beta" to "Firefox Beta",
+        "org.mozilla.fenix" to "Firefox Nightly",
+        "org.mozilla.focus" to "Firefox Focus",
+        "com.UCMobile.intl" to "UC Browser",
+        "com.uc.browser.en" to "UC Browser (en)",
+        "com.opera.browser" to "Opera",
+        "com.opera.mini.native" to "Opera Mini",
+        "com.opera.mini.native.beta" to "Opera Mini Beta",
+        "com.opera.gx" to "Opera GX",
+        "com.sec.android.app.sbrowser" to "Samsung Internet",
+        "com.microsoft.emmx" to "Edge",
+        "com.brave.browser" to "Brave",
+        "com.duckduckgo.mobile.android" to "DuckDuckGo",
+        "com.kiwibrowser.browser" to "Kiwi",
+        "com.vivaldi.browser" to "Vivaldi",
+        "com.mi.globalbrowser" to "Mi Browser",
+        "com.yandex.browser" to "Yandex",
+        "com.cloudmosa.puffinFree" to "Puffin",
+        "mark.via.gp" to "Via",
+        "com.ecosia.android" to "Ecosia",
+        "com.android.browser" to "Navigateur Android",
+    )
+
+    /** (paquet, nom) des navigateurs installés : connus + tout ce qui ouvre un lien https. */
     fun installed(ctx: Context): List<Pair<String, String>> {
-        return try {
+        val out = LinkedHashMap<String, String>()
+        try {
             val pm = ctx.packageManager
+            for ((pkg, nom) in KNOWN) if (pm.getLaunchIntentForPackage(pkg) != null) out[pkg] = nom
             val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://pr.social"))
-            pm.queryIntentActivities(i, android.content.pm.PackageManager.MATCH_ALL)
-                .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-                .distinctBy { it.first }
-                .filter { it.first != ctx.packageName && it.first != "com.instagram.android" }
-                .sortedBy { it.second.lowercase() }
+            for (r in pm.queryIntentActivities(i, android.content.pm.PackageManager.MATCH_ALL)) {
+                val pkg = r.activityInfo.packageName
+                if (pkg == ctx.packageName || pkg == "com.instagram.android" || pkg in out) continue
+                out[pkg] = r.loadLabel(pm).toString()
+            }
         } catch (_: Throwable) {
-            emptyList()
         }
+        return out.map { it.key to it.value }
     }
 }

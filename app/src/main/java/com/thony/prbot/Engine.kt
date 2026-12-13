@@ -565,7 +565,7 @@ private class Runner(private val svc: BotService) {
                     if (valides % cfg.pauseEvery == 0) {
                         longPause("Palier de $valides tâches", cfg.longPauseMin.toDouble(), cfg.longPauseMax.toDouble().coerceAtLeast(cfg.longPauseMin + 1.0))
                     } else {
-                        pause(0.8, 1.8)
+                        pause(cfg.betweenMin / 10.0, maxOf(cfg.betweenMax, cfg.betweenMin) / 10.0)
                     }
                 }
             }
@@ -594,14 +594,14 @@ private class Runner(private val svc: BotService) {
             if (!ensureBrowser()) return
 
             // 1) Laisser la page finir de charger (sans la recharger) : pr.social peut être lent.
-            val loaded = waitSnap(15000, 250) { Page(it).webCount() >= 4 }
+            val loaded = waitSnap(cfg.pageLoadWait * 100L, 250) { Page(it).webCount() >= 4 }
             var pg = page()
             if (pg != null && taskAvailableScrolling(pg)) {
                 Bot.log("Tâche trouvée après $n tour(s) (${(now() - start) / 1000} s).", 0)
                 return
             }
             if (loaded == null) {
-                Bot.log("Page pas chargée après 15 s : rechargement.", 2)
+                Bot.log("Page pas chargée après ${cfg.pageLoadWait / 10} s : rechargement.", 2)
                 browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
                 delay(5000)
                 continue
@@ -619,7 +619,7 @@ private class Runner(private val svc: BotService) {
                 refreshPage()
             }
             delay(2500)
-            waitSnap(20000, 250) { Page(it).webCount() >= 4 }
+            waitSnap((cfg.pageLoadWait + 50) * 100L, 250) { Page(it).webCount() >= 4 }
             delay(600)
             pg = page()
             if (pg != null && taskAvailableScrolling(pg)) {
@@ -640,7 +640,7 @@ private class Runner(private val svc: BotService) {
                 }
             }
             if (limiteGlobale > now()) return
-            delay((Random.nextDouble(3.0, 5.0) * 1000 * cfg.speed.coerceAtMost(1.2)).toLong())
+            delay((Random.nextDouble(cfg.refreshWait * 0.8, cfg.refreshWait * 1.25) * 100).toLong())
         }
     }
 
@@ -820,7 +820,7 @@ private class Runner(private val svc: BotService) {
                 }
                 Bot.log("[7/9] Retour dans Chrome.", 0)
                 returnBrowser()
-                delay(400)
+                delay(cfg.verifyDelay * 100L)
                 val p2 = page()?.panelInfo()?.panel
                 if (p2 != null) {
                     panel = p2
@@ -856,7 +856,9 @@ private class Runner(private val svc: BotService) {
                     echecsEnCours = 0
                     stat { s ->
                         val t = panel.type ?: "autre"
-                        s.copy(ok = s.ok + 1, byType = s.byType + (t to ((s.byType[t] ?: 0) + 1)))
+                        val gain = Regex("r[ée]compense\\s*\\$?\\s*([0-9]+[.,][0-9]+)", RegexOption.IGNORE_CASE)
+                            .find(panel.texte)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull() ?: 0.0
+                        s.copy(ok = s.ok + 1, earned = s.earned + gain, byType = s.byType + (t to ((s.byType[t] ?: 0) + 1)))
                     }
                     return Res.OK
                 }
@@ -1083,7 +1085,7 @@ private class Runner(private val svc: BotService) {
             if (n != null && n.enabled) break
             delay(120)
         }
-        delay((350 * cfg.speed.coerceAtLeast(0.4)).toLong())
+        delay((cfg.startDelay * 100 * cfg.speed.coerceAtLeast(0.4)).toLong())
         if (!clickBtn(RX_COMMENCER, "Commencer", 6000)) return false
         Bot.log("[3/9] Bouton Commencer touché.", 0)
         // Si le bouton est toujours actif après 2,5 s, l'appui n'a pas pris : on réessaie une fois.
@@ -1425,7 +1427,7 @@ private class Runner(private val svc: BotService) {
 
         // Le lien met parfois un instant à apparaître après « Commencer » : on l'attend, sans jamais ouvrir Instagram autrement.
         var touche = false
-        val finLien = now() + 9000
+        val finLien = now() + cfg.linkWait * 100L
         while (now() < finLien && !touche) {
             waitIfPaused()
             touche = tapLink()
@@ -1438,7 +1440,7 @@ private class Runner(private val svc: BotService) {
         }
         delay((300 * cfg.speed).toLong())
 
-        val end = now() + 18000
+        val end = now() + cfg.igLoadWait * 100L
         var sansIg = 0L
         var relances = 0
         var essaiIg = 0
@@ -1489,7 +1491,8 @@ private class Runner(private val svc: BotService) {
                 }
             }
             Bot.log("[5/9] Instagram est ouvert sur la cible.", 0)
-            return null to ns
+            delay((cfg.igSettle * 100 * cfg.speed).toLong())
+            return null to (igNodes() ?: ns)
         }
         return "echec" to null
     }
@@ -1516,7 +1519,7 @@ private class Runner(private val svc: BotService) {
         var tClic = 0L
         var scrollFait = false
         val start = now()
-        val end = now() + 18000
+        val end = now() + cfg.actionMax * 100L
         while (now() < end) {
             val (etat, node) = det.follow(ns)
             var e = etat
