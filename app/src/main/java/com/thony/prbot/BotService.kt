@@ -10,6 +10,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -26,6 +27,9 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -87,6 +91,57 @@ class BotService : AccessibilityService() {
         } catch (_: Throwable) {
             null
         }
+    }
+
+    private var ocrRevision = -1L
+    private var ocrAt = 0L
+    private var ocrNodes: List<N> = emptyList()
+    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+
+    /**
+     * Lecture hybride : accessibilité Android + OCR ML Kit.
+     * L'OCR complète l'arbre avec des zones de texte cliquables par coordonnées.
+     */
+    suspend fun snapSmart(): Snap? {
+        val base = snap() ?: return null
+        val revision = Bot.screenRevision.value
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (revision != ocrRevision && now - ocrAt >= 700L) {
+            ocrAt = now
+            val bitmap = screenshot()
+            if (bitmap != null) {
+                try {
+                    val image = InputImage.fromBitmap(bitmap, 0)
+                    val result = suspendCancellableCoroutine<com.google.mlkit.vision.text.Text> { cont ->
+                        recognizer.process(image)
+                            .addOnSuccessListener { if (cont.isActive) cont.resume(it) }
+                            .addOnFailureListener { if (cont.isActive) cont.resume(com.google.mlkit.vision.text.Text("")) }
+                    }
+                    ocrNodes = result.textBlocks.flatMap { block ->
+                        block.lines.mapNotNull { line ->
+                            val box = line.boundingBox ?: return@mapNotNull null
+                            if (line.text.isBlank()) return@mapNotNull null
+                            N(
+                                idx = 0, parent = -1, depth = 0, pkg = base.pkg,
+                                cls = "ocr_text", id = "ocr/text", text = line.text, desc = "",
+                                url = "", clickable = true, selected = false, checked = false,
+                                enabled = true, editable = false, r = Rect(box), info = null,
+                            )
+                        }
+                    }.mapIndexed { index, n ->
+                        N(index + base.nodes.size, -1, 0, n.pkg, n.cls, n.id, n.text, n.desc, n.url,
+                            true, false, false, true, false, n.r, null)
+                    }
+                    ocrRevision = revision
+                    if (ocrNodes.isNotEmpty()) Bot.log("OCR : ${ocrNodes.size} lignes de texte reconnues à l'écran.", 0)
+                } catch (e: Throwable) {
+                    Bot.log("OCR indisponible : ${e.message}", 2)
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+        }
+        return if (ocrNodes.isEmpty()) base else Snap(base.pkg, base.nodes + ocrNodes)
     }
 
     fun activePkg(): String? = rootInActiveWindow?.packageName?.toString()
