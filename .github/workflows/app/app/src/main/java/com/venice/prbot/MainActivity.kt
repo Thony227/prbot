@@ -139,6 +139,13 @@ class MainActivity : android.app.Activity() {
                 Python.getInstance().getModule("prsocial_bot").callAttr("main")
             } catch (t: Throwable) {
                 appendLog("ERREUR: " + Log.getStackTraceString(t).take(2500))
+            } finally {
+                Bridge.setPaused(false)
+                runOnUiThread {
+                    pauseButton?.text = "Pause"
+                    pauseButton?.isEnabled = false
+                    appendLog("Exécution terminée.")
+                }
             }
         }.also { it.start() }
     }
