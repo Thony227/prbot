@@ -50,6 +50,7 @@ data class Config(
     val testMode: Boolean = false,
     val overlay: Boolean = true,
     val igPackage: String = "com.instagram.android",
+    val browser: String = "",          // "" = Chrome
     val siteUrl: String = "https://pr.social/tasks?net=instagram",
 ) {
     /** Multiplicateur de délais : plus petit = plus rapide. */
@@ -78,6 +79,7 @@ object Cfg {
             testMode = sp.getBoolean("testMode", d.testMode),
             overlay = sp.getBoolean("overlay", d.overlay),
             igPackage = sp.getString("igPackage", d.igPackage) ?: d.igPackage,
+            browser = sp.getString("browser", d.browser) ?: d.browser,
             siteUrl = sp.getString("siteUrl", d.siteUrl) ?: d.siteUrl,
         )
     }
@@ -96,6 +98,7 @@ object Cfg {
             .putBoolean("testMode", c.testMode)
             .putBoolean("overlay", c.overlay)
             .putString("igPackage", c.igPackage)
+            .putString("browser", c.browser)
             .putString("siteUrl", c.siteUrl)
             .apply()
     }
@@ -200,5 +203,22 @@ object CrashLog {
     fun readLog(): String {
         val f = File(dir ?: return "", "prbot.log")
         return if (f.exists()) f.readText() else ""
+    }
+}
+
+/** Navigateurs installés (ceux qui savent ouvrir un lien https). */
+object Browsers {
+    fun installed(ctx: Context): List<Pair<String, String>> {
+        return try {
+            val pm = ctx.packageManager
+            val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://pr.social"))
+            pm.queryIntentActivities(i, android.content.pm.PackageManager.MATCH_ALL)
+                .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+                .distinctBy { it.first }
+                .filter { it.first != ctx.packageName && it.first != "com.instagram.android" }
+                .sortedBy { it.second.lowercase() }
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 }

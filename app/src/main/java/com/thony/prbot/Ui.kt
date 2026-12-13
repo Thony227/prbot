@@ -587,6 +587,28 @@ fun SettingsScreen() {
             }
         }
 
+        TermBox("navigateur", C.green) {
+            val ctxB = androidx.compose.ui.platform.LocalContext.current
+            val liste = remember { Browsers.installed(ctxB) }
+            val choix = listOf("" to "AUTO (Chrome)") + liste
+            choix.forEach { (pkg, nom) ->
+                val sel = cfg.browser == pkg
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(sharp)
+                        .background(if (sel) C.green.copy(alpha = 0.15f) else Color.Transparent)
+                        .border(1.dp, if (sel) C.green else C.line, sharp)
+                        .clickable { Cfg.update { it.copy(browser = pkg) } }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text((if (sel) "(*) " else "( ) ") + nom, color = if (sel) C.green else C.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    if (pkg.isNotEmpty()) Text(pkg.substringAfterLast('.'), color = C.dim, fontSize = 10.sp)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("# le navigateur ou s'ouvre pr.social (pris en compte au prochain demarrage)", color = C.dim, fontSize = 11.sp)
+        }
+
         TermBox("cible", C.cyan) {
             OutlinedTextField(
                 value = cfg.siteUrl,
