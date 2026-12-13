@@ -1403,12 +1403,15 @@ private class Runner(private val svc: BotService) {
                 Bot.log("Tâche déjà prise : on passe à la suivante.", 0)
                 closePanel()
             } else if (pg.find(RX_COMMENCER) != null || pg.find(RX_VERIFIER) != null || pg.find(RX_CONTINUER) != null) {
-                if (Tasks.estValide(pi.panel)) {
-                    val enCours = (pg.find(RX_CONTINUER) != null || pg.find(RX_VERIFIER) != null) && pg.find(RX_COMMENCER) == null
-                    Bot.log("Panneau lu : " + Tasks.decrire(pi.panel), 0)
+                val enCours = (pg.find(RX_CONTINUER) != null || pg.find(RX_VERIFIER) != null) && pg.find(RX_COMMENCER) == null
+                val boutonDemarrage = pi.hasButton(RX_COMMENCER) || pi.hasButton(RX_CONTINUER) || pi.hasButton(RX_VERIFIER)
+                // Avant « Commencer », PR.SOCIAL peut volontairement masquer l'URL.
+                // Le type + le bouton du panneau suffisent pour sélectionner la mission.
+                if (pi.panel.type != null && (pi.panel.liens.isNotEmpty() || boutonDemarrage)) {
+                    Bot.log("Panneau lu : " + Tasks.decrire(pi.panel) + if (pi.panel.liens.isEmpty()) " | lien attendu après Commencer" else "", 0)
                     return Mission(null, null, enCours, pi.panel)
                 }
-                Bot.log("Tâche écartée : " + Tasks.decrire(pi.panel), 0)
+                Bot.log("Panneau non reconnu (type ou bouton absent) : " + Tasks.decrire(pi.panel), 0)
                 closePanel()
             } else closePanel()
         }
@@ -1493,8 +1496,11 @@ private class Runner(private val svc: BotService) {
                 if (limiteAverifier || p.limiteGlobale || type == null) return null
                 continue
             }
-            if (!Tasks.estValide(p)) {
-                Bot.log("Tâche écartée : " + Tasks.decrire(p), 0)
+            val boutonDemarrage = info.hasButton(RX_COMMENCER) || info.hasButton(RX_CONTINUER) || info.hasButton(RX_VERIFIER)
+            // Ne pas exiger le lien avant le démarrage : PR.SOCIAL l'affiche dans
+            // le panneau actif seulement après le clic sur « Commencer ».
+            if (p.type == null || (p.liens.isEmpty() && !boutonDemarrage)) {
+                Bot.log("Mission ignorée : type ou commande de démarrage introuvable (" + Tasks.decrire(p) + ")", 0)
                 ignorees.add(row.id)
                 closePanel()
                 continue
