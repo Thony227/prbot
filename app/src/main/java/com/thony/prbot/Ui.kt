@@ -324,6 +324,12 @@ fun HomeScreen() {
             Metric("UPTIME", if (stats.startedAt > 0 && running) fmtDur(tick - stats.startedAt) else "--:--", C.cyan, Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Metric("DÉTECTÉES", stats.detected.toString(), C.cyan, Modifier.weight(1f))
+            Metric("COMMENCÉES", stats.started.toString(), C.amber, Modifier.weight(1f))
+            Metric("À VÉRIFIER", stats.review.toString(), C.magenta, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(8.dp))
         Text("gains estimes cette session : $" + "%.4f".format(stats.earned), color = C.green, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         Spacer(Modifier.height(10.dp))
 
@@ -568,7 +574,7 @@ fun SettingsScreen() {
 
         TermBox("limites", C.amber) {
             SliderRow("max actions / heure", cfg.maxPerHour, 20, 220) { v -> Cfg.update { it.copy(maxPerHour = v) } }
-            SliderRow("pause longue toutes les N taches", cfg.pauseEvery, 3, 40) { v -> Cfg.update { it.copy(pauseEvery = v) } }
+            SliderRow("pause longue toutes les N tâches (0 = désactivée)", cfg.pauseEvery, 0, 40) { v -> Cfg.update { it.copy(pauseEvery = v) } }
             SliderRow("pause longue min (s)", cfg.longPauseMin, 5, 120) { v ->
                 Cfg.update { it.copy(longPauseMin = v, longPauseMax = maxOf(it.longPauseMax, v + 1)) }
             }

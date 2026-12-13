@@ -22,7 +22,6 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -32,7 +31,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -112,13 +110,6 @@ class BotService : AccessibilityService() {
 
     // ------------------------------------------------------------------ actions
 
-    private suspend fun awaitUnpaused() {
-        if (Bot.running.value && Bot.paused.value) {
-            Bot.activity.value = BotActivity.PAUSED
-            Bot.paused.first { paused -> !paused }
-        }
-    }
-
     /** Clique sur l'élément (ou son premier parent cliquable). */
     fun clickNode(n: N): Boolean {
         var cur: AccessibilityNodeInfo? = n.info
@@ -136,19 +127,16 @@ class BotService : AccessibilityService() {
 
     /** Clic par l'API, sinon appui tactile au centre de l'élément. */
     suspend fun click(n: N): Boolean {
-        awaitUnpaused()
         if (clickNode(n)) return true
         return tap(n.cx, n.cy)
     }
 
     suspend fun tap(x: Int, y: Int, dur: Long = 60): Boolean {
-        awaitUnpaused()
         val p = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         return gesture(p, dur)
     }
 
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, dur: Long = 250): Boolean {
-        awaitUnpaused()
         val p = Path().apply {
             moveTo(x1.toFloat(), y1.toFloat())
             lineTo(x2.toFloat(), y2.toFloat())
@@ -157,7 +145,6 @@ class BotService : AccessibilityService() {
     }
 
     suspend fun doubleTap(x: Int, y: Int): Boolean {
-        awaitUnpaused()
         val p1 = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         val p2 = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         val g = GestureDescription.Builder()
@@ -187,21 +174,16 @@ class BotService : AccessibilityService() {
         if (!ok && cont.isActive) cont.resume(false)
     }
 
-    suspend fun setText(n: N, text: String): Boolean {
-        awaitUnpaused()
+    fun setText(n: N, text: String): Boolean {
         val b = Bundle()
         b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         n.info.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         return n.info.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)
     }
 
-    suspend fun back(): Boolean {
-        awaitUnpaused()
-        return performGlobalAction(GLOBAL_ACTION_BACK)
-    }
+    fun back(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
 
-    suspend fun launchPackage(pkg: String): Boolean {
-        awaitUnpaused()
+    fun launchPackage(pkg: String): Boolean {
         val i = packageManager.getLaunchIntentForPackage(pkg) ?: return false
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
@@ -212,8 +194,7 @@ class BotService : AccessibilityService() {
         }
     }
 
-    suspend fun openUrl(url: String, pkg: String? = null): Boolean {
-        awaitUnpaused()
+    fun openUrl(url: String, pkg: String? = null): Boolean {
         val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (pkg != null) i.setPackage(pkg)
         return try {
@@ -347,14 +328,14 @@ object Overlay {
         withContext(Dispatchers.Main) { root?.alpha = if (hide) 0f else 1f }
     }
 
-    private fun button(svc: BotService, icon: Int, color: Int, onTap: () -> Unit): ImageView =
-        ImageView(svc).apply {
-            setImageResource(icon)
-            setColorFilter(Color.WHITE)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            minimumWidth = 64
-            minimumHeight = 64
-            setPadding(20, 20, 20, 20)
+    private fun button(svc: BotService, label: String, color: Int, onTap: () -> Unit): TextView =
+        TextView(svc).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            gravity = Gravity.CENTER
+            minWidth = 110
+            setPadding(26, 18, 26, 18)
             background = GradientDrawable().apply {
                 cornerRadius = 50f
                 setColor(color)
@@ -373,19 +354,10 @@ object Overlay {
                 textSize = 12f
                 setPadding(10, 0, 18, 0)
             }
-            val indicator = View(svc).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(0xFF757575.toInt())
-                }
-                layoutParams = LinearLayout.LayoutParams(18, 18).apply { marginEnd = 8 }
-            }
-            val pauseBtn = button(svc, android.R.drawable.ic_media_pause, 0xFF8A6A00.toInt()) {
+            val pauseBtn = button(svc, "⏸", 0xFF8A6A00.toInt()) {
                 if (Bot.running.value) Engine.togglePause()
-            }.apply { contentDescription = "Pause ou reprise" }
-            val stopBtn = button(svc, android.R.drawable.ic_media_stop, 0xFFA01830.toInt()) {
-                Engine.stop()
-            }.apply { contentDescription = "Arrêter GhostPR" }
+            }
+            val stopBtn = button(svc, "■", 0xFFA01830.toInt()) { Engine.stop() }
             val box = LinearLayout(svc).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -395,7 +367,6 @@ object Overlay {
                     setColor(0xEE03070A.toInt())
                     setStroke(3, 0xFF00FF9C.toInt())
                 }
-                addView(indicator)
                 addView(status)
                 addView(pauseBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = 10 })
                 addView(stopBtn)
@@ -418,23 +389,14 @@ object Overlay {
             root = box
             scope = ui
             ui.launch {
-                combine(Bot.running, Bot.paused, Bot.stats, Cfg.state, Bot.activity) { run, pau, st, cfg, activity ->
-                    Triple(Triple(run, pau, st), cfg.overlay, activity)
-                }.collect { (a, show, activity) ->
+                combine(Bot.running, Bot.paused, Bot.stats, Cfg.state) { run, pau, st, cfg ->
+                    Triple(Triple(run, pau, st), cfg.overlay, 0)
+                }.collect { (a, show, _) ->
                     val (run, pau, st) = a
                     box.visibility = if (show && (run || pau)) View.VISIBLE else View.GONE
-                    status.text = "${st.ok} OK · ${st.fail} ERR"
-                    pauseBtn.setImageResource(if (pau) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause)
+                    status.text = "${st.ok}✓ ${st.fail}✗"
+                    pauseBtn.text = if (pau) "▶" else "⏸"
                     (pauseBtn.background as? GradientDrawable)?.setColor(if (pau) 0xFF0F7A3A.toInt() else 0xFF8A6A00.toInt())
-                    val light = when (activity) {
-                        BotActivity.SUCCESS -> 0xFF00C853.toInt()
-                        BotActivity.NAVIGATING, BotActivity.READING -> 0xFF00B0FF.toInt()
-                        BotActivity.ACTION, BotActivity.VERIFYING -> 0xFFFFD600.toInt()
-                        BotActivity.ERROR -> 0xFFD50000.toInt()
-                        BotActivity.PROTECTION -> 0xFFFF6D00.toInt()
-                        BotActivity.PAUSED, BotActivity.IDLE -> 0xFF757575.toInt()
-                    }
-                    (indicator.background as? GradientDrawable)?.setColor(light)
                 }
             }
         } catch (e: Throwable) {
