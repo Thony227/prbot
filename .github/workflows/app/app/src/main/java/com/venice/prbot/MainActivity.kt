@@ -9,6 +9,7 @@ import android.util.Log
 import android.view.WindowManager
 import android.webkit.*
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.chaquo.python.Python
@@ -22,6 +23,7 @@ class MainActivity : android.app.Activity() {
     private var logView: TextView? = null
     private var thread: Thread? = null
     private var pauseButton: Button? = null
+    private var startButton: Button? = null
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -45,6 +47,7 @@ class MainActivity : android.app.Activity() {
             sc.addView(tv)
             setContentView(sc)
         } catch (e: Exception) {
+            Log.e("PRBOT", "Impossible d'afficher le rapport", e)
         }
     }
 
@@ -54,51 +57,18 @@ class MainActivity : android.app.Activity() {
         journal(this, "2 layout charge")
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Bridge.activity = this
-        logView = findViewById<TextView>(R.id.log)
+        logView = findViewById(R.id.log)
 
         val precedent = try {
             File(getExternalFilesDir(null), "journal.txt").readText().takeLast(3000)
         } catch (e: Exception) { "" }
         if (precedent.isNotBlank()) appendLog("--- journal precedent ---\n" + precedent)
 
-        val w = findViewById<WebView>(R.id.web)
-        web = w
-        Bridge.web = w
-        journal(this, "3 webview trouvee")
-        w.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            databaseEnabled = true
-            userAgentString = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
-        }
-        w.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(v: WebView?, u: String?) {
-                try {
-                    v?.evaluateJavascript(
-                        assets.open("bot.js").bufferedReader().readText(), null)
-                    journal(this@MainActivity, "4 bot.js injecte")
-                } catch (e: Exception) {
-                    appendLog("bot.js: ${e.message}")
-                }
-            }
-        }
-        w.webChromeClient = object : WebChromeClient() {
-            override fun onShowFileChooser(
-                v: WebView?, cb: ValueCallback<Array<Uri>>?,
-                p: FileChooserParams?
-            ): Boolean {
-                val f = Bridge.pendingFile ?: return false
-                cb?.onReceiveValue(arrayOf(Uri.fromFile(f)))
-                return true
-            }
-        }
-        w.loadUrl("https://pr.social/tasks?net=instagram")
-        journal(this, "5 loadUrl lance")
-
+        startButton = findViewById(R.id.start)
         pauseButton = findViewById(R.id.pause)
         pauseButton?.isEnabled = false
-        findViewById<Button>(R.id.start).setOnClickListener { startBot() }
+        startButton?.isEnabled = false
+        startButton?.setOnClickListener { startBot() }
         pauseButton?.setOnClickListener {
             val next = !Bridge.isPaused()
             Bridge.setPaused(next)
@@ -108,9 +78,73 @@ class MainActivity : android.app.Activity() {
         findViewById<Button>(R.id.stop).setOnClickListener { stopBot() }
         findViewById<Button>(R.id.perm).setOnClickListener { openPerms() }
 
-        if (Build.VERSION.SDK_INT >= 33)
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+        // Create WebView only after the main screen and controls are visible.
+        // A WebView/provider failure must not close the whole application.
+        window.decorView.post { initialiserWebView() }
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+            } catch (e: Exception) {
+                appendLog("Permission notifications: ${e.message}")
+            }
+        }
         journal(this, "6 onCreate termine")
+    }
+
+    private fun initialiserWebView() {
+        if (isFinishing || isDestroyed || web != null) return
+        try {
+            val container = findViewById<FrameLayout>(R.id.web_container)
+            val w = WebView(applicationContext).also { view ->
+                view.layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+            container.addView(w)
+            web = w
+            Bridge.web = w
+            journal(this, "3 webview creee")
+            w.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                userAgentString = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
+                    " (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+            }
+            w.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(v: WebView?, u: String?) {
+                    try {
+                        v?.evaluateJavascript(
+                            assets.open("bot.js").bufferedReader().use { it.readText() }, null)
+                        journal(this@MainActivity, "4 bot.js injecte")
+                    } catch (e: Exception) {
+                        appendLog("bot.js: ${e.message}")
+                    }
+                }
+            }
+            w.webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    v: WebView?, cb: ValueCallback<Array<Uri>>?,
+                    p: FileChooserParams?
+                ): Boolean {
+                    val f = Bridge.pendingFile ?: return false
+                    cb?.onReceiveValue(arrayOf(Uri.fromFile(f)))
+                    return true
+                }
+            }
+            startButton?.isEnabled = true
+            w.loadUrl("https://pr.social/tasks?net=instagram")
+            journal(this, "5 loadUrl lance")
+        } catch (t: Throwable) {
+            Bridge.web = null
+            web = null
+            startButton?.isEnabled = false
+            appendLog("WebView indisponible : ${t.javaClass.simpleName}: ${t.message}")
+            Log.e("PRBOT", "Initialisation WebView impossible", t)
+            journal(this, "ERREUR WEBVIEW\n" + Log.getStackTraceString(t))
+        }
     }
 
     private fun openPerms() {
@@ -122,13 +156,21 @@ class MainActivity : android.app.Activity() {
     }
 
     private fun startBot() {
+        if (web == null) {
+            appendLog("Attends le chargement du navigateur intégré.")
+            return
+        }
         if (thread?.isAlive == true) return
         Bridge.setStopped(false)
         Bridge.setPaused(false)
         pauseButton?.text = "Pause"
         pauseButton?.isEnabled = true
         try {
-            startForegroundService(Intent(this, BotService::class.java))
+            if (Build.VERSION.SDK_INT >= 26) {
+                startForegroundService(Intent(this, BotService::class.java))
+            } else {
+                startService(Intent(this, BotService::class.java))
+            }
         } catch (e: Exception) {
             appendLog("Service: ${e.message}")
         }
@@ -172,6 +214,16 @@ class MainActivity : android.app.Activity() {
     override fun onResume() { super.onResume(); resumed = true }
 
     override fun onPause() { super.onPause(); resumed = false }
+
+    override fun onDestroy() {
+        Bridge.activity = null
+        Bridge.web = null
+        try { web?.stopLoading(); web?.destroy() } catch (e: Exception) {
+            Log.w("PRBOT", "WebView cleanup", e)
+        }
+        web = null
+        super.onDestroy()
+    }
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); Bridge.bringFront() }
 }
