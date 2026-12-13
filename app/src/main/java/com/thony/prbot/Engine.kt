@@ -394,23 +394,21 @@ private class Runner(private val svc: BotService) {
             )
             if (p.liens.isEmpty() && p.type != null) {
                 // Pas d'adresse lisible : on construit la cible depuis le @pseudo, sinon on touchera le lien.
+                // Ne jamais fabriquer une URL Instagram à partir d'un pseudo :
+                // seule l'URL réellement affichée dans le panneau PR.SOCIAL est autorisée.
                 val pseudo = Regex("@([A-Za-z0-9._]+)").find(texte)?.groupValues?.get(1)
-                if (p.type == "follow" && pseudo != null) {
-                    p = p.copy(liens = listOf(InstaLink("https://www.instagram.com/$pseudo/", "profil", pseudo)))
-                } else {
-                    val tapNode = all.firstOrNull {
+                val tapNode = all.firstOrNull {
                         it.clickable && s.subNorm(it.idx).length < 100 &&
                             rx("instagram|lien|link|profil|publication|reel|ouvrir").containsMatchIn(s.subNorm(it.idx)) &&
                             !rx("commencer|v[ée]rifier|continuer|fermer|annuler|suivante").containsMatchIn(s.subNorm(it.idx))
                     }
-                    if (tapNode != null) {
-                        val kind = when (p.type) {
-                            "follow" -> "profil"
-                            "story" -> "story"
-                            else -> "publication"
-                        }
-                        p = p.copy(liens = listOf(InstaLink("tap:" + s.subNorm(tapNode.idx), kind, pseudo)))
+                if (tapNode != null) {
+                    val kind = when (p.type) {
+                        "follow" -> "profil"
+                        "story" -> "story"
+                        else -> "publication"
                     }
+                    p = p.copy(liens = listOf(InstaLink("tap:" + s.subNorm(tapNode.idx), kind, pseudo)))
                 }
             }
             return PanelInfo(root, p, s)
@@ -1357,13 +1355,19 @@ private class Runner(private val svc: BotService) {
                     }
                     if (apres == "suivante") {
                         val next = clickNext()
-                        return if (next == "ok") "pending" else next
+                        return if (next == "pending" || next == "prise") next else "a_verifier"
                     }
                     if (apres == "etape") return "suite"
                     val pg = page()
                     if (pg != null && pg.panelInfo() == null && pg.find(RX_VERIFIER) == null) {
-                        Bot.log("Le panneau de validation a disparu sans résultat explicite. Je classe la tâche en attente et poursuis la recherche d'une nouvelle mission.", 1)
-                        return "pending"
+                        Bot.log("Le panneau a disparu après Vérifier. Recherche du bouton « Tâche suivante » obligatoire…", 1)
+                        val nextButton = waitSnap(5000, 150) { Page(it).find(RX_SUIVANTE) != null }
+                        if (nextButton != null) {
+                            val next = clickNext()
+                            return if (next == "pending" || next == "prise") next else "a_verifier"
+                        }
+                        Bot.log("Le bouton « Tâche suivante » n'est pas apparu : je n'invente pas de clic.", 2)
+                        return "a_verifier"
                     }
                     Bot.log("Vérification pas encore acceptée ($clics/3), nouvel essai…", 0)
                     delay(600)
@@ -1578,22 +1582,11 @@ private class Runner(private val svc: BotService) {
 
         // Le lien met parfois un instant à apparaître après « Commencer » : on l'attend, sans jamais ouvrir Instagram autrement.
         var touche = false
-        var secoursOuvert = false
-        val debutLien = now()
-        val finLien = debutLien + cfg.linkWait * 100L
+        val finLien = now() + cfg.linkWait * 100L
         while (now() < finLien && !touche) {
             waitIfPaused()
+            // Seul le lien Instagram réellement présent et visible dans le panneau PR.SOCIAL est cliquable.
             touche = tapLink()
-            // Chrome n'expose pas toujours le lien comme nœud accessible.
-            // Pour une cible Instagram explicitement extraite de la mission, ouverture directe une seule fois.
-            if (!touche && !secoursOuvert && now() - debutLien >= 1800L &&
-                a.href.startsWith("https://www.instagram.com/") &&
-                Tasks.analyserLien(a.href) != null
-            ) {
-                secoursOuvert = true
-                Bot.log("Lien absent de l'arbre d'accessibilité : ouverture de la cible exacte lue dans la mission.", 1)
-                touche = svc.openUrl(a.href, ig)
-            }
             if (!touche) delay(250)
         }
         if (!touche) {
@@ -1627,8 +1620,7 @@ private class Runner(private val svc: BotService) {
                         delay(600)
                         return "echec" to null
                     }
-                    Bot.log("Instagram n'est pas encore ouvert : je retouche le lien ($relances/2).", 2)
-                    if (s.pkg == browserPkg) tapLink()
+                    Bot.log("Le lien PR.SOCIAL a été touché, mais Instagram n'est pas encore détecté. Je n'ouvre rien d'autre et attends le chargement.", 2)
                     sansIg = now()
                 }
                 delay(150)
