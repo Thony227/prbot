@@ -151,7 +151,7 @@ class BotService : AccessibilityService() {
     /** Toutes les fenêtres visibles (utile pour le diagnostic). */
     fun dumpAll(): String {
         val sb = StringBuilder()
-        sb.append("GhostPR diagnostic — ${java.util.Date()}\n\n")
+        sb.append("Kaleidoscope diagnostic — ${java.util.Date()}\n\n")
         val ws = try {
             windows
         } catch (_: Throwable) {
@@ -435,7 +435,7 @@ object Overlay {
         try {
             val w = svc.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val status = TextView(svc).apply {
-                text = "GhostPR"
+                text = "Kaleidoscope"
                 setTextColor(0xFF00FF9C.toInt())
                 typeface = android.graphics.Typeface.MONOSPACE
                 textSize = 12f
@@ -453,7 +453,7 @@ object Overlay {
             }.apply { contentDescription = "Pause ou reprise" }
             val stopBtn = button(svc, android.R.drawable.ic_menu_close_clear_cancel, 0xFFA01830.toInt()) {
                 Engine.stop()
-            }.apply { contentDescription = "Arrêter GhostPR" }
+            }.apply { contentDescription = "Arrêter Kaleidoscope" }
             val box = LinearLayout(svc).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
