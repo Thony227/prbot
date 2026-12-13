@@ -21,6 +21,7 @@ class MainActivity : android.app.Activity() {
     private var web: WebView? = null
     private var logView: TextView? = null
     private var thread: Thread? = null
+    private var pauseButton: Button? = null
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -95,7 +96,15 @@ class MainActivity : android.app.Activity() {
         w.loadUrl("https://pr.social/tasks?net=instagram")
         journal(this, "5 loadUrl lance")
 
+        pauseButton = findViewById(R.id.pause)
+        pauseButton?.isEnabled = false
         findViewById<Button>(R.id.start).setOnClickListener { startBot() }
+        pauseButton?.setOnClickListener {
+            val next = !Bridge.isPaused()
+            Bridge.setPaused(next)
+            pauseButton?.text = if (next) "Reprendre" else "Pause"
+            appendLog(if (next) "Pause demandée." else "Reprise demandée.")
+        }
         findViewById<Button>(R.id.stop).setOnClickListener { stopBot() }
         findViewById<Button>(R.id.perm).setOnClickListener { openPerms() }
 
@@ -114,6 +123,10 @@ class MainActivity : android.app.Activity() {
 
     private fun startBot() {
         if (thread?.isAlive == true) return
+        Bridge.setStopped(false)
+        Bridge.setPaused(false)
+        pauseButton?.text = "Pause"
+        pauseButton?.isEnabled = true
         try {
             startForegroundService(Intent(this, BotService::class.java))
         } catch (e: Exception) {
@@ -131,6 +144,10 @@ class MainActivity : android.app.Activity() {
     }
 
     private fun stopBot() {
+        Bridge.setStopped(true)
+        Bridge.setPaused(false)
+        pauseButton?.text = "Pause"
+        pauseButton?.isEnabled = false
         thread?.interrupt()
         thread = null
         stopService(Intent(this, BotService::class.java))
