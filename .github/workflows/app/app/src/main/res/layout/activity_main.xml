@@ -11,6 +11,8 @@
         android:padding="8dp">
         <Button android:id="@+id/start" android:text="Démarrer"
             android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
+        <Button android:id="@+id/pause" android:text="Pause"
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
         <Button android:id="@+id/stop" android:text="Stop"
             android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
         <Button android:id="@+id/perm" android:text="Autorisations"
