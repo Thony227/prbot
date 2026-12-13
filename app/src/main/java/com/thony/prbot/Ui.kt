@@ -327,6 +327,7 @@ fun HomeScreen() {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Metric("DÉTECTÉES", stats.detected.toString(), C.cyan, Modifier.weight(1f))
             Metric("COMMENCÉES", stats.started.toString(), C.amber, Modifier.weight(1f))
+            Metric("EN ATTENTE", stats.pending.toString(), C.cyan, Modifier.weight(1f))
             Metric("À VÉRIFIER", stats.review.toString(), C.magenta, Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))
