@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
             textSize = 18f
         })
         root.addView(TextView(this).apply {
-            this.text = "Touche « Copier l'erreur » puis colle-la dans la conversation avec Claude."
+            this.text = "Touche « Copier l'erreur » puis colle-la dans cette conversation ChatGPT."
             setTextColor(Color.parseColor("#8A94AD"))
             textSize = 13f
             setPadding(0, pad / 2, 0, pad / 2)
