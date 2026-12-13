@@ -653,10 +653,13 @@ private class Runner(private val svc: BotService) {
                     return
                 }
                 Res.PENDING -> {
-                    stat { it.copy(pending = it.pending + 1) }
+                    // Compteur OK = soumission de Vérifier suivie du passage à la tâche suivante.
+                    // pending garde la distinction avec l'acceptation définitive côté PR.SOCIAL.
+                    stat { it.copy(ok = it.ok + 1, pending = it.pending + 1) }
+                    valides++
                     Bot.activity.value = BotActivity.SUCCESS
                     status("Soumise — validation PR.SOCIAL en attente")
-                    Bot.log("Action envoyée à PR.SOCIAL. Validation différée : je passe immédiatement à la tâche suivante sans compter celle-ci comme terminée.", 1)
+                    Bot.log("Vérification soumise et tâche suivante ouverte (#$valides OK opérationnel, validation PR.SOCIAL en attente).", 1)
                     echecs = 0
                     reinits = 0
                     blocages = 0
