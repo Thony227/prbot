@@ -85,7 +85,7 @@ class BotService : AccessibilityService() {
     /** Toutes les fenêtres visibles (utile pour le diagnostic). */
     fun dumpAll(): String {
         val sb = StringBuilder()
-        sb.append("PRBot diagnostic — ${java.util.Date()}\n\n")
+        sb.append("GhostPR diagnostic — ${java.util.Date()}\n\n")
         val ws = try {
             windows
         } catch (_: Throwable) {
@@ -348,7 +348,7 @@ object Overlay {
         try {
             val w = svc.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val status = TextView(svc).apply {
-                text = "PRBot"
+                text = "GhostPR"
                 setTextColor(0xFF00FF9C.toInt())
                 typeface = android.graphics.Typeface.MONOSPACE
                 textSize = 12f

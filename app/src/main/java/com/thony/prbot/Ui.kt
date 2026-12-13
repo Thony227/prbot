@@ -271,10 +271,10 @@ fun HomeScreen() {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text("> PRBOT", fontSize = 26.sp, fontWeight = FontWeight.Black, color = C.green)
+                    Text("> GHOSTPR", fontSize = 26.sp, fontWeight = FontWeight.Black, color = C.green)
                     Cursor()
                 }
-                Text("pr.social × instagram :: autopilot v1.0", fontSize = 11.sp, color = C.dim)
+                Text("pr.social × instagram :: autopilot v1.1", fontSize = 11.sp, color = C.dim)
             }
             Tag(if (serviceOn) "SERVICE:ON" else "SERVICE:OFF", if (serviceOn) C.green else C.red)
         }
@@ -380,9 +380,9 @@ fun HomeScreen() {
 fun SetupCard(ctx: Context) {
     TermBox("setup requis", C.amber) {
         Text(
-            "PRBot doit pouvoir lire l'ecran et toucher a ta place.\n\n" +
-                "Reglages > Accessibilite > Applications installees > PRBot > Activer.\n\n" +
-                "Si l'option est grisee : Reglages > Applications > PRBot > ⋮ > \"Autoriser les parametres restreints\", puis recommence.",
+            "GhostPR doit pouvoir lire l'ecran et toucher a ta place.\n\n" +
+                "Reglages > Accessibilite > Applications installees > GhostPR > Activer.\n\n" +
+                "Si l'option est grisee : Reglages > Applications > GhostPR > ⋮ > \"Autoriser les parametres restreints\", puis recommence.",
             color = C.dim, fontSize = 12.sp, lineHeight = 18.sp,
         )
         Spacer(Modifier.height(10.dp))
@@ -474,7 +474,7 @@ fun JournalScreen() {
     Column(Modifier.fillMaxSize().padding(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("> logs", fontSize = 20.sp, fontWeight = FontWeight.Black, color = C.green, modifier = Modifier.weight(1f))
-            TermButton("COPY", C.cyan) { copyText(ctx, "PRBot journal", CrashLog.readLog().ifEmpty { logs.joinToString("\n") { it.msg } }) }
+            TermButton("COPY", C.cyan) { copyText(ctx, "GhostPR journal", CrashLog.readLog().ifEmpty { logs.joinToString("\n") { it.msg } }) }
             Spacer(Modifier.width(6.dp))
             TermButton("SHARE", C.cyan) { shareText(ctx, CrashLog.readLog().ifEmpty { logs.joinToString("\n") { it.msg } }) }
             Spacer(Modifier.width(6.dp))
@@ -652,7 +652,7 @@ fun ToolsScreen() {
 
         TermBox("dump ecran (diagnostic)", C.cyan) {
             Text(
-                "Capture ce que PRBot lit a l'ecran (arbre d'accessibilite). Lance un dump, puis ouvre en quelques " +
+                "Capture ce que GhostPR lit a l'ecran (arbre d'accessibilite). Lance un dump, puis ouvre en quelques " +
                     "secondes la page voulue (pr.social avec une tache ouverte, ou un profil / une publication Instagram). " +
                     "Le resultat est copie : colle-le dans la conversation.",
                 color = C.dim, fontSize = 11.sp, lineHeight = 16.sp,
@@ -667,7 +667,7 @@ fun ToolsScreen() {
                 TermButton("COPY LAST", C.green) {
                     val f = java.io.File(ctx.filesDir, "dump.txt")
                     if (f.exists()) {
-                        copyText(ctx, "PRBot diagnostic", f.readText())
+                        copyText(ctx, "GhostPR diagnostic", f.readText())
                         dumpInfo = "${f.length()} octets copies"
                     } else dumpInfo = "aucun dump"
                 }
@@ -696,7 +696,7 @@ fun ToolsScreen() {
 
         TermBox("about", C.green) {
             Text(
-                "PRBot 1.0 :: service d'accessibilite Android.\n" +
+                "GhostPR 1.0 :: service d'accessibilite Android.\n" +
                     "Donnees 100% locales.\n" +
                     "# Instagram peut limiter un compte qui agit trop vite : garde des limites raisonnables.",
                 color = C.dim, fontSize = 11.sp, lineHeight = 16.sp,

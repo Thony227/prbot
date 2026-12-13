@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
             setPadding(pad, pad * 2, pad, pad)
         }
         root.addView(TextView(this).apply {
-            this.text = "PRBot a rencontré une erreur au dernier lancement"
+            this.text = "GhostPR a rencontré une erreur au dernier lancement"
             setTextColor(Color.parseColor("#F87171"))
             textSize = 18f
         })
@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
             this.text = "Copier l'erreur"
             setOnClickListener {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("PRBot erreur", message))
+                cm.setPrimaryClip(ClipData.newPlainText("GhostPR erreur", message))
                 Toast.makeText(this@MainActivity, "Copié", Toast.LENGTH_SHORT).show()
             }
         })

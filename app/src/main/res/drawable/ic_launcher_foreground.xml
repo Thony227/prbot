@@ -4,16 +4,23 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- anneau cyan -->
     <path
         android:fillColor="#00000000"
-        android:strokeColor="#FF22D3EE"
-        android:strokeWidth="6"
-        android:strokeLineCap="round"
-        android:pathData="M38,36 A24,24 0 1,0 70,36" />
+        android:strokeColor="#6622D3EE"
+        android:strokeWidth="2"
+        android:pathData="M54,54 m-34,0 a34,34 0 1,0 68,0 a34,34 0 1,0 -68,0" />
+    <!-- fantôme vert néon avec yeux découpés -->
+    <path
+        android:fillColor="#FF00FF9C"
+        android:fillType="evenOdd"
+        android:pathData="M33,78 L33,50 C33,37 42,29 54,29 C66,29 75,37 75,50 L75,78 L68,71 L61,78 L54,71 L47,78 L40,71 Z M46,50 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0 M62,50 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" />
+    <!-- invite de commande -->
     <path
         android:fillColor="#00000000"
-        android:strokeColor="#FF8B5CF6"
-        android:strokeWidth="6"
+        android:strokeColor="#FF03070A"
+        android:strokeWidth="3"
         android:strokeLineCap="round"
-        android:pathData="M54,28 L54,52" />
+        android:strokeLineJoin="round"
+        android:pathData="M44,60 L50,64 L44,68 M55,68 L63,68" />
 </vector>

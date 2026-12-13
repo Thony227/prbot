@@ -20,7 +20,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.PRBot">
+        android:theme="@style/Theme.GhostPR">
 
         <activity
             android:name=".MainActivity"

@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "PRBot"
+rootProject.name = "GhostPR"
 include(":app")

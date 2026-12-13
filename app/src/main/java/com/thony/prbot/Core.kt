@@ -173,7 +173,7 @@ object CrashLog {
         val d = dir ?: return
         val sw = StringWriter()
         e.printStackTrace(PrintWriter(sw))
-        val txt = "PRBot ${Date()}\n$contexte\n$sw"
+        val txt = "GhostPR ${Date()}\n$contexte\n$sw"
         File(d, "crash.txt").writeText(txt)
     }
 
