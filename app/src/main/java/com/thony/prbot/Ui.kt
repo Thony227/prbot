@@ -550,10 +550,7 @@ fun SettingsScreen() {
             )
         }
 
-        TermBox("attentes (secondes)", C.green) {
-            SecRow("pause entre 2 taches : min", cfg.betweenMin, 0, 200) { v -> Cfg.update { it.copy(betweenMin = v, betweenMax = maxOf(it.betweenMax, v)) } }
-            SecRow("pause entre 2 taches : max", cfg.betweenMax, 0, 300) { v -> Cfg.update { it.copy(betweenMax = v, betweenMin = minOf(it.betweenMin, v)) } }
-            SecRow("avant d'appuyer sur Commencer", cfg.startDelay, 0, 50) { v -> Cfg.update { it.copy(startDelay = v) } }
+        TermBox("attentes techniques", C.green) {
             SecRow("attente max du lien Instagram", cfg.linkWait, 30, 300) { v -> Cfg.update { it.copy(linkWait = v) } }
             SecRow("attente max d'ouverture d'Instagram", cfg.igLoadWait, 80, 450) { v -> Cfg.update { it.copy(igLoadWait = v) } }
             SecRow("pause avant d'agir dans Instagram", cfg.igSettle, 0, 80) { v -> Cfg.update { it.copy(igSettle = v) } }

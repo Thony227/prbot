@@ -66,7 +66,7 @@ data class Config(
     // Attentes (en dixièmes de seconde)
     val betweenMin: Int = 0,           // aucune pause artificielle entre deux tâches
     val betweenMax: Int = 0,
-    val startDelay: Int = 4,           // avant d'appuyer sur Commencer
+    val startDelay: Int = 0,           // avant d'appuyer sur Commencer
     val linkWait: Int = 90,            // attente max du lien Instagram après Commencer
     val igLoadWait: Int = 180,         // attente max d'ouverture d'Instagram
     val igSettle: Int = 3,             // pause une fois Instagram ouvert, avant d'agir
@@ -101,7 +101,7 @@ object Cfg {
             speedPct = sp.getInt("speedPct", d.speedPct),
             betweenMin = if (configVersion < 2) 0 else sp.getInt("betweenMin", d.betweenMin),
             betweenMax = if (configVersion < 2) 0 else sp.getInt("betweenMax", d.betweenMax),
-            startDelay = sp.getInt("startDelay", d.startDelay),
+            startDelay = if (configVersion < 3) 0 else sp.getInt("startDelay", d.startDelay),
             linkWait = sp.getInt("linkWait", d.linkWait),
             igLoadWait = sp.getInt("igLoadWait", d.igLoadWait),
             igSettle = sp.getInt("igSettle", d.igSettle),
@@ -127,6 +127,9 @@ object Cfg {
                 .putInt("betweenMax", 0)
                 .putInt("pauseEvery", 0)
                 .apply()
+        }
+        if (configVersion < 3) {
+            sp.edit().putInt("configVersion", 3).putInt("startDelay", 0).apply()
         }
     }
 
