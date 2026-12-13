@@ -64,7 +64,18 @@ class BotService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event != null) Bot.screenRevision.update { it + 1L }
+        val type = event?.eventType ?: return
+        // Ignorer les événements de focus/hover sans changement visuel.
+        // Les événements utiles réveillent la lecture et l'OCR sans les relancer
+        // pour chaque notification d'accessibilité secondaire.
+        when (type) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            AccessibilityEvent.TYPE_VIEW_SCROLLED,
+            AccessibilityEvent.TYPE_VIEW_CLICKED,
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> Bot.screenRevision.update { it + 1L }
+        }
     }
 
     override fun onInterrupt() {
