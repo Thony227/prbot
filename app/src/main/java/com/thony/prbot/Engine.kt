@@ -1800,12 +1800,16 @@ private class Runner(private val svc: BotService) {
         val (etat, node) = det.save(ns0)
         if (etat == "enregistre") return "deja"
         if (node == null) return "echec"
-        click(node)
-        delay(600)
-        val ns = igNodes() ?: return "echec"
-        if (det.save(ns).first == "enregistre") return "ok"
-        Bot.log("Enregistrement non confirmé.", 2)
-        return "echec"
+        if (!click(node)) return "echec"
+        val confirmed = waitSnap(3000, 150) { snap ->
+            snap.pkg == ig && det.save(snap.nodes).first == "enregistre"
+        }
+        if (confirmed != null) {
+            Bot.log("Enregistrement confirmé par Instagram.", 1)
+            return "ok"
+        }
+        Bot.log("Enregistrement touché, mais état non confirmé.", 2)
+        return "incertain"
     }
 
     private suspend fun actView(duree: Int, ns0: List<N>): String {
@@ -1821,7 +1825,10 @@ private class Runner(private val svc: BotService) {
         while (now() < end) {
             waitIfPaused()
             ns = igNodes() ?: return "incertain"
-            if (det.blocked(ns)) return "bloque"
+            if (det.blocked(ns)) {
+                delaiBlocage = Tasks.delaiLimite(det.blockText(ns))
+                return "bloque"
+            }
             if (det.loginScreen(ns)) return "login"
             delay(250)
         }
@@ -1830,24 +1837,23 @@ private class Runner(private val svc: BotService) {
 
     private suspend fun actRepost(ns0: List<N>): String {
         val share = det.shareButton(ns0) ?: return "echec"
-        click(share)
-        delay(700)
-        val ns = igNodes() ?: return "echec"
-        val opt = ns.firstOrNull {
+        if (!click(share)) return "echec"
+        val menu = waitSnap(3000, 150) { snap ->
+            snap.pkg == ig && snap.nodes.any {
+                it.label in setOf("republier", "repost", "reposter", "reposter sur votre profil")
+            }
+        }
+        val opt = menu?.nodes?.firstOrNull {
             it.pkg == ig && it.label in setOf("republier", "repost", "reposter", "reposter sur votre profil")
         }
         if (opt != null) {
             if (!click(opt)) return "echec"
-            val fin = now() + 3500
-            while (now() < fin) {
-                waitIfPaused()
-                val apres = igNodes() ?: break
-                val texte = Txt.norm(det.textOf(apres))
-                if (rx("annuler la republication|remove repost|repost added|vous avez republi[ée]").containsMatchIn(texte)) {
-                    Bot.log("Republication confirmée par Instagram.", 1)
-                    return "ok"
-                }
-                delay(150)
+            val confirmed = waitSnap(3500, 150) { snap ->
+                snap.pkg == ig && rx("annuler la republication|remove repost|repost added|vous avez republi[ée]").containsMatchIn(det.textOf(snap.nodes))
+            }
+            if (confirmed != null) {
+                Bot.log("Republication confirmée par Instagram.", 1)
+                return "ok"
             }
             Bot.log("Option de republication touchée, mais résultat non confirmé.", 2)
             return "incertain"
