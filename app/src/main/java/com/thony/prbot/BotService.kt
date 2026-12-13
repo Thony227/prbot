@@ -112,25 +112,23 @@ class BotService : AccessibilityService() {
             if (bitmap != null) {
                 try {
                     val image = InputImage.fromBitmap(bitmap, 0)
-                    val result = suspendCancellableCoroutine<com.google.mlkit.vision.text.Text> { cont ->
+                    ocrNodes = suspendCancellableCoroutine { cont ->
                         recognizer.process(image)
-                            .addOnSuccessListener { if (cont.isActive) cont.resume(it) }
-                            .addOnFailureListener { if (cont.isActive) cont.resume(com.google.mlkit.vision.text.Text("")) }
-                    }
-                    ocrNodes = result.textBlocks.flatMap { block ->
-                        block.lines.mapNotNull { line ->
-                            val box = line.boundingBox ?: return@mapNotNull null
-                            if (line.text.isBlank()) return@mapNotNull null
-                            N(
-                                idx = 0, parent = -1, depth = 0, pkg = base.pkg,
-                                cls = "ocr_text", id = "ocr/text", text = line.text, desc = "",
-                                url = "", clickable = true, selected = false, checked = false,
-                                enabled = true, editable = false, r = Rect(box), info = null,
-                            )
-                        }
-                    }.mapIndexed { index, n ->
-                        N(index + base.nodes.size, -1, 0, n.pkg, n.cls, n.id, n.text, n.desc, n.url,
-                            true, false, false, true, false, n.r, null)
+                            .addOnSuccessListener { result ->
+                                val found = result.textBlocks.flatMap { block ->
+                                    block.lines.mapNotNull { line ->
+                                        val box = line.boundingBox ?: return@mapNotNull null
+                                        if (line.text.isBlank()) return@mapNotNull null
+                                        N(0, -1, 0, base.pkg, "ocr_text", "ocr/text", line.text, "", "",
+                                            true, false, false, true, false, Rect(box), null)
+                                    }
+                                }.mapIndexed { index, n ->
+                                    N(index + base.nodes.size, -1, 0, n.pkg, n.cls, n.id, n.text, n.desc, n.url,
+                                        true, false, false, true, false, n.r, null)
+                                }
+                                if (cont.isActive) cont.resume(found)
+                            }
+                            .addOnFailureListener { if (cont.isActive) cont.resume(emptyList()) }
                     }
                     ocrRevision = revision
                     if (ocrNodes.isNotEmpty()) Bot.log("OCR : ${ocrNodes.size} lignes de texte reconnues à l'écran.", 0)
