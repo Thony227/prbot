@@ -587,7 +587,6 @@ private class Runner(private val svc: BotService) {
                 }
                 Res.SKIP -> {
                     stat { it.copy(skipped = it.skipped + 1) }
-                    pause(0.1, 0.3)
                 }
                 Res.OK -> {
                     Bot.activity.value = BotActivity.SUCCESS

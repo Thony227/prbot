@@ -82,10 +82,11 @@ object Cfg {
     fun init(ctx: Context) {
         sp = ctx.getSharedPreferences("prbot_cfg", Context.MODE_PRIVATE)
         val d = Config()
+        val configVersion = sp.getInt("configVersion", 0)
         state.value = Config(
             speedPct = sp.getInt("speedPct", d.speedPct),
-            betweenMin = sp.getInt("betweenMin", d.betweenMin),
-            betweenMax = sp.getInt("betweenMax", d.betweenMax),
+            betweenMin = if (configVersion < 2) 0 else sp.getInt("betweenMin", d.betweenMin),
+            betweenMax = if (configVersion < 2) 0 else sp.getInt("betweenMax", d.betweenMax),
             startDelay = sp.getInt("startDelay", d.startDelay),
             linkWait = sp.getInt("linkWait", d.linkWait),
             igLoadWait = sp.getInt("igLoadWait", d.igLoadWait),
@@ -95,7 +96,7 @@ object Cfg {
             refreshWait = sp.getInt("refreshWait", d.refreshWait),
             pageLoadWait = sp.getInt("pageLoadWait", d.pageLoadWait),
             maxPerHour = sp.getInt("maxPerHour", d.maxPerHour),
-            pauseEvery = sp.getInt("pauseEvery", d.pauseEvery),
+            pauseEvery = if (configVersion < 2) 0 else sp.getInt("pauseEvery", d.pauseEvery),
             longPauseMin = sp.getInt("longPauseMin", d.longPauseMin),
             longPauseMax = sp.getInt("longPauseMax", d.longPauseMax),
             types = sp.getStringSet("types", d.types)?.toSet() ?: d.types,
@@ -105,6 +106,14 @@ object Cfg {
             browser = sp.getString("browser", d.browser) ?: d.browser,
             siteUrl = sp.getString("siteUrl", d.siteUrl) ?: d.siteUrl,
         )
+        if (configVersion < 2) {
+            sp.edit()
+                .putInt("configVersion", 2)
+                .putInt("betweenMin", 0)
+                .putInt("betweenMax", 0)
+                .putInt("pauseEvery", 0)
+                .apply()
+        }
     }
 
     fun update(f: (Config) -> Config) {

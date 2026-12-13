@@ -383,7 +383,7 @@ object Overlay {
             val pauseBtn = button(svc, android.R.drawable.ic_media_pause, 0xFF8A6A00.toInt()) {
                 if (Bot.running.value) Engine.togglePause()
             }.apply { contentDescription = "Pause ou reprise" }
-            val stopBtn = button(svc, android.R.drawable.ic_media_stop, 0xFFA01830.toInt()) {
+            val stopBtn = button(svc, android.R.drawable.ic_menu_close_clear_cancel, 0xFFA01830.toInt()) {
                 Engine.stop()
             }.apply { contentDescription = "Arrêter GhostPR" }
             val box = LinearLayout(svc).apply {
