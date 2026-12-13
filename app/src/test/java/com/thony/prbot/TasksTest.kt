@@ -41,6 +41,14 @@ class TasksTest {
     }
 
     @Test
+    fun parsesOnlyExplicitPlatformRestrictionDurations() {
+        assertEquals(900, Tasks.delaiLimite("Limite atteinte : réessayez dans 15 minutes"))
+        assertEquals(5400, Tasks.delaiLimite("Limite horaire : attente de 1 h 30"))
+        assertEquals(30, Tasks.delaiLimite("Try again in 30 seconds"))
+        assertEquals(0, Tasks.delaiLimite("Limite atteinte"))
+    }
+
+    @Test
     fun extractsRequestedCommentFromInstruction() {
         assertEquals("Très belle publication !", Tasks.extraireCommentaire(listOf(
             "Consigne",

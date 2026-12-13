@@ -154,9 +154,11 @@ object Tasks {
                 rx("\\d{1,2}\\s*h(?:eures?)?\\s*(\\d{1,2})\\b").find(t)?.let { minutes = it.groupValues[1].toInt() }
             }
             val total = (h?.groupValues?.get(1)?.toInt() ?: 0) * 3600 + minutes * 60
-            return total.coerceIn(60, 4 * 3600)
+            return total.coerceIn(1, 4 * 3600)
         }
-        return 15 * 60
+        val seconds = rx("(\\d{1,3})\\s*(?:s\\b|sec(?:onde)?s?\\b|seconds?\\b)").find(t)
+        if (seconds != null) return seconds.groupValues[1].toInt().coerceIn(1, 4 * 3600)
+        return 0
     }
 
     fun normaliserUrl(href: String?): String {

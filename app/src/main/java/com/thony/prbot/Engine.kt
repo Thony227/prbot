@@ -145,6 +145,8 @@ private class Runner(private val svc: BotService) {
     private val ignorees = HashSet<String>()
     private val limitesType = HashMap<String, Long>()
     private var limiteGlobale = 0L
+    private var limiteAverifier = false
+    private var delaiBlocage: Int = 0
     private val hourStamps = ArrayDeque<Long>()
     private val detectedIds = HashSet<String>()
     private val startedIds = HashSet<String>()
@@ -233,7 +235,7 @@ private class Runner(private val svc: BotService) {
     }
 
     private suspend fun longPause(reason: String, minS: Double, maxS: Double) {
-        val total = Random.nextDouble(minS, maxOf(maxS, minS + 1))
+        val total = if (maxS <= minS) minS else Random.nextDouble(minS, maxS)
         Bot.log("$reason : attente de ${(total / 60).toInt()} min ${(total % 60).toInt()} s.", 0)
         val end = now() + (total * 1000).toLong()
         while (now() < end) {
@@ -270,18 +272,23 @@ private class Runner(private val svc: BotService) {
     private suspend fun respectGlobalLimit() {
         while (limiteGlobale > now()) {
             val left = (limiteGlobale - now()) / 1000.0
-            longPause("Limite imposée par pr.social", left, left + 15)
+            longPause("Limite imposée par pr.social", left, left)
         }
     }
 
     private fun applyLimit(p: Panel, type: String?) {
-        val sec = maxOf(p.delaiLimite, 60)
+        val sec = p.delaiLimite
+        if (sec <= 0) {
+            limiteAverifier = true
+            Bot.log("PR.SOCIAL signale une restriction, mais sa durée n'est pas lisible : arrêt pour vérification manuelle.", 3)
+            return
+        }
         if (p.limiteGlobale || type == null) {
-            limiteGlobale = now() + maxOf(sec, 120) * 1000L
-            Bot.log("Limite globale affichée : pause de ${maxOf(sec, 120) / 60} min.", 2)
+            limiteGlobale = now() + sec * 1000L
+            Bot.log("Limite globale affichée : attente exacte de ${sec}s.", 2)
         } else {
             limitesType[type] = now() + sec * 1000L
-            Bot.log("Limite horaire pour '$type' : type écarté ${sec / 60} min.", 2)
+            Bot.log("Limite horaire pour '$type' : type écarté ${sec}s.", 2)
         }
     }
 
@@ -534,6 +541,8 @@ private class Runner(private val svc: BotService) {
     // ----------------------------------------------------------------- boucle principale
 
     suspend fun run() {
+        limiteAverifier = false
+        delaiBlocage = 0
         Bot.stats.value = Stats(startedAt = now())
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
@@ -569,10 +578,18 @@ private class Runner(private val svc: BotService) {
                     blocages++
                     stat { it.copy(blocks = it.blocks + 1) }
                     if (blocages >= 3) {
+                        stat { it.copy(review = it.review + 1) }
                         Bot.log("Instagram a limité l'action 3 fois d'affilée : arrêt de sécurité.", 3)
                         return
                     }
-                    longPause("Instagram limite temporairement les actions", 180.0, 360.0)
+                    if (delaiBlocage <= 0) {
+                        stat { it.copy(review = it.review + 1) }
+                        Bot.log("Instagram a détecté une restriction sans durée explicite : arrêt, aucune attente estimée.", 3)
+                        return
+                    }
+                    longPause("Restriction Instagram affichée", delaiBlocage.toDouble(), delaiBlocage.toDouble())
+                    delaiBlocage = 0
+                    blocages = 0
                 }
                 Res.NONE -> {
                     rafraichissements++
@@ -593,7 +610,7 @@ private class Runner(private val svc: BotService) {
                             Bot.log("Arrêt : les réinitialisations n'ont rien changé.", 3)
                             return
                         }
-                        longPause("Pause avant de reprendre", 15.0, 30.0)
+                        // Pas de délai arbitraire : la prochaine itération attend l'état réel de la page.
                     } else {
                         pause(0.5, 1.0)
                     }
@@ -704,7 +721,7 @@ private class Runner(private val svc: BotService) {
             if (reprise != null) return reprise
         }
 
-        val mission = openMission() ?: return Res.NONE
+        val mission = openMission() ?: return if (limiteAverifier) Res.REVIEW else Res.NONE
         var panel = mission.panel
         var enCours = mission.enCours
         if (enCours) markStarted(mission)
@@ -1416,6 +1433,7 @@ private class Runner(private val svc: BotService) {
                 applyLimit(p, type)
                 ignorees.add(row.id)
                 closePanel()
+                if (limiteAverifier) return null
                 continue
             }
             if (!Tasks.estValide(p)) {
@@ -1557,7 +1575,10 @@ private class Runner(private val svc: BotService) {
             essaiIg++
             val ns = s.nodes
             val d = det
-            if (d.blocked(ns)) return "bloque" to null
+            if (d.blocked(ns)) {
+                delaiBlocage = Tasks.delaiLimite(d.textOf(ns))
+                return "bloque" to null
+            }
             if (d.loginScreen(ns)) return "login" to null
             val pop = d.popup(ns)
             if (pop != null) {
