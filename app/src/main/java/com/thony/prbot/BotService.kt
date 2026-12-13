@@ -106,8 +106,14 @@ class BotService : AccessibilityService() {
         val base = snap() ?: return null
         val revision = Bot.screenRevision.value
         val now = android.os.SystemClock.elapsedRealtime()
-        if (revision != ocrRevision && now - ocrAt >= 700L) {
+
+        // OCR limitée à une lecture par fenêtre d'environ 900 ms pour éviter de
+        // relancer ML Kit sur chaque événement d'accessibilité.
+        if (revision != ocrRevision && now - ocrAt >= 900L) {
             ocrAt = now
+            // Les index OCR dépendent du nombre de nœuds de CET écran.
+            // Ne jamais réutiliser les anciens index avec un nouvel arbre.
+            ocrNodes = emptyList()
             val bitmap = screenshot()
             if (bitmap != null) {
                 try {
@@ -120,7 +126,7 @@ class BotService : AccessibilityService() {
                                         val box = line.boundingBox ?: return@mapNotNull null
                                         if (line.text.isBlank()) return@mapNotNull null
                                         N(0, -1, 0, base.pkg, "ocr_text", "ocr/text", line.text, "", "",
-                                            true, false, false, true, false, Rect(box), null)
+                                            false, false, false, true, false, Rect(box), null)
                                     }
                                 }.mapIndexed { index, n ->
                                     val parent = base.nodes
@@ -136,6 +142,8 @@ class BotService : AccessibilityService() {
                     }
                     ocrRevision = revision
                     if (ocrNodes.isNotEmpty()) Bot.log("OCR : ${ocrNodes.size} lignes de texte reconnues à l'écran.", 0)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Throwable) {
                     Bot.log("OCR indisponible : ${e.message}", 2)
                 } finally {
@@ -143,7 +151,14 @@ class BotService : AccessibilityService() {
                 }
             }
         }
-        return if (ocrNodes.isEmpty()) base else Snap(base.pkg, base.nodes + ocrNodes)
+
+        // Si l'écran a changé pendant le délai OCR, on rend seulement l'arbre courant.
+        // Les anciens nœuds OCR ne sont fusionnés qu'avec leur révision exacte.
+        return if (revision == ocrRevision && ocrNodes.isNotEmpty()) {
+            Snap(base.pkg, base.nodes + ocrNodes)
+        } else {
+            base
+        }
     }
 
     fun activePkg(): String? = rootInActiveWindow?.packageName?.toString()
