@@ -27,6 +27,13 @@ class TasksTest {
     }
 
     @Test
+    fun prioritizesTheInstagramMissionTitleOverSecondaryWords() {
+        assertEquals("follow", Tasks.type("Abonnement sur Instagram @lic_giselle · places : 1,000 · commentaire : X"))
+        assertEquals("like", Tasks.type("J'aime sur Instagram · places : 200"))
+        assertEquals("comment", Tasks.type("Commentaire sur Instagram @demo · places : 100"))
+    }
+
+    @Test
     fun rejectsOtherSocialNetworks() {
         assertEquals(null, Tasks.type("Like cette vidéo sur YouTube"))
         assertEquals(null, Tasks.type("Follow ce compte TikTok"))
