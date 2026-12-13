@@ -330,24 +330,21 @@ private class Runner(private val svc: BotService) {
                 boutons = boutons,
             )
             if (p.liens.isEmpty() && p.type != null) {
-                // Pas d'adresse lisible : on construit la cible depuis le @pseudo, sinon on touchera le lien.
+                // Aucun lien n'est inventé depuis le pseudo : Instagram ne s'ouvre
+                // qu'en touchant un lien réellement visible dans le panneau PR.social.
                 val pseudo = Regex("@([A-Za-z0-9._]+)").find(texte)?.groupValues?.get(1)
-                if (p.type == "follow" && pseudo != null) {
-                    p = p.copy(liens = listOf(InstaLink("https://www.instagram.com/$pseudo/", "profil", pseudo)))
-                } else {
-                    val tapNode = all.firstOrNull {
-                        it.clickable && s.subNorm(it.idx).length < 100 &&
-                            rx("instagram|lien|link|profil|publication|reel|ouvrir").containsMatchIn(s.subNorm(it.idx)) &&
-                            !rx("commencer|v[ée]rifier|continuer|fermer|annuler|suivante").containsMatchIn(s.subNorm(it.idx))
+                val tapNode = all.firstOrNull {
+                    it.clickable && s.subNorm(it.idx).length < 120 &&
+                        rx("instagram|lien|link|profil|publication|reel|ouvrir|www\\.instagram").containsMatchIn(s.subNorm(it.idx)) &&
+                        !rx("commencer|v[ée]rifier|continuer|fermer|annuler|suivante").containsMatchIn(s.subNorm(it.idx))
+                }
+                if (tapNode != null) {
+                    val kind = when (p.type) {
+                        "follow" -> "profil"
+                        "story" -> "story"
+                        else -> "publication"
                     }
-                    if (tapNode != null) {
-                        val kind = when (p.type) {
-                            "follow" -> "profil"
-                            "story" -> "story"
-                            else -> "publication"
-                        }
-                        p = p.copy(liens = listOf(InstaLink("tap:" + s.subNorm(tapNode.idx), kind, pseudo)))
-                    }
+                    p = p.copy(liens = listOf(InstaLink("tap:" + s.subNorm(tapNode.idx), kind, pseudo)))
                 }
             }
             return PanelInfo(root, p, s)
@@ -379,26 +376,24 @@ private class Runner(private val svc: BotService) {
         return p.find(RX_COMMENCER) != null || p.find(RX_VERIFIER) != null || p.find(RX_SUIVANTE) != null || p.rows().isNotEmpty()
     }
 
-    private suspend fun clickBtn(re: Regex, label: String, timeoutMs: Long = 4000, maxLen: Int = 40): Boolean {
+    private suspend fun clickBtn(re: Regex, label: String, timeoutMs: Long = 2500, maxLen: Int = 40): Boolean {
         val end = now() + timeoutMs
         while (now() < end) {
             val pg = page()
             val n = pg?.find(re, maxLen)
-            if (n != null) {
-                if (click(n)) {
-                    Bot.log("Bouton '$label' touché.", 0)
-                    return true
-                }
+            if (n != null && n.enabled && click(n)) {
+                Bot.log("Bouton '$label' touché.", 0)
+                return true
             }
-            delay(150)
+            delay(80)
         }
         Bot.log("Bouton '$label' introuvable.", 2)
         return false
     }
 
     private suspend fun clickSuivante(): Boolean {
-        if (!clickBtn(RX_SUIVANTE, "Tâche suivante", 3000)) return false
-        delay(500)
+        if (!clickBtn(RX_SUIVANTE, "Tâche suivante", 1800)) return false
+        delay(220)
         return true
     }
 
@@ -438,7 +433,7 @@ private class Runner(private val svc: BotService) {
         if (s != null) {
             browserPkg = s.pkg
             Bot.log("Navigateur : ${s.pkg}", 1)
-            delay(1500)
+            delay(500)
             return true
         }
         return false
@@ -447,7 +442,7 @@ private class Runner(private val svc: BotService) {
     private suspend fun returnBrowser(): Boolean {
         val ok = ensureBrowser()
         if (!ok) return false
-        delay(300)
+        delay(120)
         // Si le lien s'est ouvert dans un onglet Chrome (au lieu de l'appli), on referme cet onglet.
         for (i in 0 until 3) {
             val s = svc.snap() ?: break
@@ -541,7 +536,8 @@ private class Runner(private val svc: BotService) {
                         Bot.log("$echecs échecs d'affilée : réinitialisation $reinits/5.", 2)
                         ignorees.clear()
                         bannerIgnoreUntil = 0
-                        browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
+                        ensureBrowser()
+                        refreshPage()
                         echecs = 0
                         if (reinits >= 5) {
                             Bot.log("Arrêt : les réinitialisations n'ont rien changé.", 3)
@@ -601,9 +597,9 @@ private class Runner(private val svc: BotService) {
                 return
             }
             if (loaded == null) {
-                Bot.log("Page pas chargée après ${cfg.pageLoadWait / 10} s : rechargement.", 2)
-                browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
-                delay(5000)
+                Bot.log("Page pas encore lisible : actualisation du même onglet.", 2)
+                refreshPage()
+                waitSnap(8000, 150) { Page(it).webCount() >= 4 }
                 continue
             }
 
@@ -613,14 +609,10 @@ private class Runner(private val svc: BotService) {
                 Bot.log("Aucune tâche exploitable (tour #$n, ${(now() - start) / 1000} s, lignes=$rr) : actualisation.", 0)
             }
             if (pg?.panelInfo() != null) closePanel()
-            if (n % 3 == 0) {
-                browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
-            } else {
-                refreshPage()
-            }
-            delay(2500)
-            waitSnap((cfg.pageLoadWait + 50) * 100L, 250) { Page(it).webCount() >= 4 }
-            delay(600)
+            // Un seul onglet : actualisation tactile de la page existante, jamais openUrl() en boucle.
+            refreshPage()
+            waitSnap(8000, 150) { Page(it).webCount() >= 4 }
+            delay(250)
             pg = page()
             if (pg != null && taskAvailableScrolling(pg)) {
                 Bot.log("Tâche trouvée après $n actualisation(s) (${(now() - start) / 1000} s).", 0)
@@ -718,12 +710,11 @@ private class Runner(private val svc: BotService) {
         } else if (pg.find(RX_CONTINUER) != null) {
             enCours = true
             clickBtn(RX_CONTINUER, "Continuer (étape)")
-        } else if (panel.liens.isEmpty()) {
-            return echec()
         }
 
-        // La perte de place doit être vue AVANT de dépenser l'action.
-        val lu = waitPanelOrPlace(6000)
+        // Le lien n'existe qu'après Commencer. On attend le lien réel dans le panneau,
+        // ou on reprend explicitement la tâche active si PR.social signale un conflit.
+        val lu = waitStartedPanel(maxOf(3000L, cfg.linkWait * 100L))
         if (lu is String) {
             Bot.log("Toutes les places sont déjà prises : tâche suivante.", 0)
             skipTaken(mission.id)
@@ -731,6 +722,11 @@ private class Runner(private val svc: BotService) {
         }
         if (lu is PanelInfo) panel = lu.panel
         if (panel.preuve) box.need = true
+        if (panel.liens.isEmpty()) {
+            Bot.log("Le panneau est ouvert mais le lien Instagram n'est pas visible après Commencer. Aucune ouverture externe tentée.", 2)
+            autoDump()
+            return echec()
+        }
         if (panel.placesVides) {
             Bot.log("Toutes les places sont déjà prises : tâche suivante.", 0)
             skipTaken(mission.id)
@@ -1036,12 +1032,26 @@ private class Runner(private val svc: BotService) {
     /** Message « tâche en cours » : on cherche le bouton Continuer et on le touche. */
     private suspend fun continueIfInProgress(): Boolean {
         val pg = page() ?: return false
-        if (pg.find(RX_COMMENCER) != null || pg.find(RX_VERIFIER) != null || pg.find(RX_SUIVANTE) != null) return false
-        if (!RX_EN_COURS_MSG.containsMatchIn(Txt.norm(pg.s.allText()))) return false
-        val b = pg.find(RX_CONTINUER_LARGE, 30) ?: return false
-        Bot.log("Message « tâche en cours » : je touche Continuer.", 0)
-        click(b)
-        delay(800)
+        if (pg.find(RX_VERIFIER) != null || pg.find(RX_SUIVANTE) != null) return false
+        val full = Txt.norm(pg.s.allText())
+        if (!RX_EN_COURS_MSG.containsMatchIn(full)) return false
+
+        // Choisir le bouton Continuer appartenant à la bannière « Tâche en cours ».
+        val candidats = pg.s.nodes.filter { n ->
+            n.buttonLike && n.enabled && RX_CONTINUER.matches(pg.s.subNorm(n.idx))
+        }
+        val banniere = candidats.firstOrNull { pg.bannerCard(it).contains("tâche en cours") }
+        val b = banniere ?: pg.find(RX_CONTINUER, 24) ?: pg.find(RX_CONTINUER_LARGE, 40)
+        if (b == null) {
+            Bot.log("Une tâche est déjà en cours, mais aucun bouton Continuer lisible n'a été trouvé.", 2)
+            return false
+        }
+        Bot.log("Message « tâche en cours » détecté : je touche Continuer.", 1)
+        if (!click(b)) return false
+        waitSnap(3500, 100) { s ->
+            val p = Page(s)
+            p.panelInfo() != null || p.find(RX_VERIFIER) != null
+        }
         return true
     }
 
@@ -1053,8 +1063,16 @@ private class Runner(private val svc: BotService) {
     private suspend fun clickNext(): String {
         val pg = page()
         val taken = pg != null && takenScreen(pg)
-        clickSuivante()
-        Bot.log(if (taken) "Toutes les places sont prises : [9/9] Tâche suivante." else "[9/9] Tâche suivante touchée.", 0)
+        if (pg?.find(RX_SUIVANTE) == null) {
+            if (pg != null && pg.panelInfo() == null && pg.rows().isNotEmpty()) {
+                Bot.log("La liste des missions est déjà affichée : sélection de la suivante sans bouton intermédiaire.", 0)
+                return if (taken) "prise" else "ok"
+            }
+            Bot.log("Le bouton Tâche suivante n'est pas visible : aucune réussite n'est déclarée.", 2)
+            return "echec"
+        }
+        if (!clickSuivante()) return "echec"
+        Bot.log("[9/9] Tâche suivante touchée.", 1)
         return if (taken) "prise" else "ok"
     }
 
@@ -1098,7 +1116,40 @@ private class Runner(private val svc: BotService) {
         return true
     }
 
-    /** "prise" (String) dès qu'une place est perdue, sinon le panneau lu, sinon null. */
+    /** "prise" si la place est perdue; sinon attend le lien réellement affiché après Commencer. */
+    private suspend fun waitStartedPanel(timeoutMs: Long): Any? {
+        val end = now() + timeoutMs
+        var dernier: PanelInfo? = null
+        while (now() < end) {
+            waitIfPaused()
+            val s = svc.snap()
+            if (s != null && s.pkg != ig && s.pkg != own) {
+                val pg = Page(s)
+                val all = Txt.norm(s.allText())
+                if (Tasks.placesVides(all, strict = true)) return "prise"
+                if (RX_EN_COURS_MSG.containsMatchIn(all) &&
+                    pg.find(RX_VERIFIER) == null && pg.find(RX_SUIVANTE) == null
+                ) {
+                    if (continueIfInProgress()) {
+                        dernier = null
+                        delay(100)
+                        continue
+                    }
+                }
+                val pi = pg.panelInfo()
+                if (pi != null) {
+                    dernier = pi
+                    val texte = s.sub(pi.root)
+                    if (Tasks.placesVides(texte, strict = true)) return "prise"
+                    if (pi.panel.limite || pi.panel.liens.isNotEmpty()) return pi
+                }
+            }
+            delay(90)
+        }
+        return dernier
+    }
+
+    /** Lecture courte pour l'ouverture d'un panneau de tâche depuis la liste. */
     private suspend fun waitPanelOrPlace(timeoutMs: Long): Any? {
         val end = now() + timeoutMs
         while (now() < end) {
@@ -1110,7 +1161,7 @@ private class Runner(private val svc: BotService) {
                 if (Tasks.placesVides(texte, strict = pi == null)) return "prise"
                 if (pi != null) return pi
             }
-            delay(100)
+            delay(90)
         }
         return null
     }
@@ -1122,8 +1173,11 @@ private class Runner(private val svc: BotService) {
             val pg = page() ?: return null
             if (pg.find(RX_SUIVANTE) != null) {
                 val r = clickNext()
-                if (r == "ok") stat { it.copy(ok = it.ok + 1) }
-                return if (r == "prise") Res.SKIP else Res.OK
+                if (r == "ok") {
+                    stat { it.copy(ok = it.ok + 1) }
+                    return Res.OK
+                }
+                return if (r == "prise") Res.SKIP else Res.FAIL
             }
             if (pg.find(RX_VERIFIER) != null) {
                 when (verify()) {
@@ -1137,7 +1191,7 @@ private class Runner(private val svc: BotService) {
                 }
             }
             if (continueIfInProgress()) {
-                waitSnap(3000) { Page(it).panelInfo() != null || Page(it).find(RX_VERIFIER) != null }
+                waitSnap(4500, 100) { Page(it).panelInfo() != null || Page(it).find(RX_VERIFIER) != null }
                 continue
             }
             val banner = pg.find(RX_CONTINUER)
@@ -1320,12 +1374,6 @@ private class Runner(private val svc: BotService) {
                 closePanel()
                 continue
             }
-            if (p.liens.isEmpty()) {
-                Bot.log("Tâche sans lien exploitable, sautée : ${pseudo ?: row.id.take(30)}", 2)
-                ignorees.add(row.id)
-                closePanel()
-                continue
-            }
             if (p.placesVides) {
                 skipTaken(row.id)
                 continue
@@ -1362,7 +1410,7 @@ private class Runner(private val svc: BotService) {
         val h = svc.screenH
         if (up) svc.swipe(w / 2, (h * 0.35).toInt(), w / 2, (h * 0.82).toInt(), 260)
         else svc.swipe(w / 2, (h * 0.80).toInt(), w / 2, (h * 0.32).toInt(), 300)
-        delay(650)
+        delay(320)
         val after = page()?.s?.allText()?.hashCode()
         return before != after
     }
