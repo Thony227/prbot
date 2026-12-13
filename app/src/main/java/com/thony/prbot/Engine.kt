@@ -1269,6 +1269,7 @@ private class Runner(private val svc: BotService) {
                         return Res.OK
                     }
                     "prise" -> return Res.SKIP
+                    "pending" -> return Res.PENDING
                     "a_verifier" -> return Res.REVIEW
                     "suite" -> continue
                     else -> return null
