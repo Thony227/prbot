@@ -46,6 +46,7 @@ class TasksTest {
         assertEquals(5400, Tasks.delaiLimite("Limite horaire : attente de 1 h 30"))
         assertEquals(30, Tasks.delaiLimite("Try again in 30 seconds"))
         assertEquals(0, Tasks.delaiLimite("Limite atteinte"))
+        assertEquals(0, Tasks.delaiLimite("Durée vidéo : 15 secondes"))
     }
 
     @Test

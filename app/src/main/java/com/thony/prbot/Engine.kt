@@ -592,8 +592,12 @@ private class Runner(private val svc: BotService) {
                     blocages = 0
                 }
                 Res.NONE -> {
-                    rafraichissements++
-                    refreshUntilTask(rafraichissements)
+                    if (limiteGlobale > now()) {
+                        respectGlobalLimit()
+                    } else {
+                        rafraichissements++
+                        refreshUntilTask(rafraichissements)
+                    }
                 }
                 Res.FAIL -> {
                     Bot.activity.value = BotActivity.ERROR
@@ -703,7 +707,7 @@ private class Runner(private val svc: BotService) {
             if (limitesType.isNotEmpty()) {
                 val reste = limitesType.values.minOf { it - now() } / 1000.0
                 if (reste > 0) {
-                    longPause("Attente de fin de limite horaire", reste, reste + 20)
+                    longPause("Attente de fin de limite horaire", reste, reste)
                     continue
                 }
             }
@@ -1433,7 +1437,7 @@ private class Runner(private val svc: BotService) {
                 applyLimit(p, type)
                 ignorees.add(row.id)
                 closePanel()
-                if (limiteAverifier) return null
+                if (limiteAverifier || p.limiteGlobale || type == null) return null
                 continue
             }
             if (!Tasks.estValide(p)) {

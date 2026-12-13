@@ -142,9 +142,10 @@ object Tasks {
         return 5
     }
 
-    /** Durée imposée par pr.social (secondes), y compris "1 h 30". */
+    /** Durée explicitement affichée par la plateforme (secondes), ou 0 si elle est illisible. */
     fun delaiLimite(texte: String?): Int {
         val t = Txt.norm(texte ?: "")
+        if (!rx("limite|restriction|temporarily|try again|réessay|attendez|attendre|wait|disponible|reviendra|après|after").containsMatchIn(t)) return 0
         val h = rx("(\\d{1,2})\\s*(?:h\\b|heures?|hour)").find(t)
         val m = rx("(\\d{1,3})\\s*(?:min|minutes?)").find(t)
         if (h != null || m != null) {
