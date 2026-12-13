@@ -1470,11 +1470,12 @@ private class Runner(private val svc: BotService) {
                 closePanel()
                 continue
             }
+            // PR.SOCIAL n'affiche le lien Instagram qu'après « Commencer ».
+            // Ne jamais écarter une mission sur la seule absence du lien avant démarrage.
+            // L'ouverture externe reste interdite tant que le lien officiel du panneau
+            // n'a pas été relu et identifié après le démarrage.
             if (p.liens.isEmpty()) {
-                Bot.log("Tâche sans lien exploitable, sautée : ${pseudo ?: row.id.take(30)}", 2)
-                ignorees.add(row.id)
-                closePanel()
-                continue
+                Bot.log("Lien Instagram absent avant démarrage : je touche d'abord Commencer, puis je relirai le panneau.", 0)
             }
             if (p.placesVides) {
                 skipTaken(row.id)
