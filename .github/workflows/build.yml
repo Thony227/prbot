@@ -19,6 +19,13 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      # Garde la même clé de signature d'un build à l'autre (sinon Android refuse les mises à jour).
+      - name: Restaurer la clé de signature
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: ghostpr-debug-keystore-v1
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7

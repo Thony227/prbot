@@ -116,6 +116,7 @@ private val RX_FICHIER = rx("choisir un fichier|choose file|parcourir|aucun fich
 private class Runner(private val svc: BotService) {
     private val cfg get() = Cfg.state.value
     private val ig get() = cfg.igPackage
+    private val own: String = svc.packageName
     private val det get() = IgDetect(ig, svc.screenW, svc.screenH)
 
     private var browserPkg: String? = null
@@ -366,7 +367,7 @@ private class Runner(private val svc: BotService) {
 
     private suspend fun page(): Page? {
         val s = svc.snap() ?: return null
-        if (s.pkg == ig || s.pkg == "com.thony.prbot") return null
+        if (s.pkg == ig || s.pkg == own) return null
         return Page(s)
     }
 
@@ -403,7 +404,7 @@ private class Runner(private val svc: BotService) {
     // ----------------------------------------------------------------- navigateur
 
     private fun isOwnOrSystem(pkg: String) =
-        pkg == "com.thony.prbot" || pkg == ig || pkg.contains("systemui") || pkg.contains("launcher")
+        pkg == own || pkg == ig || pkg.contains("systemui") || pkg.contains("launcher")
 
     private suspend fun ensureBrowser(): Boolean {
         val b = browserPkg
@@ -1115,7 +1116,7 @@ private class Runner(private val svc: BotService) {
         val end = now() + timeoutMs
         while (now() < end) {
             val s = svc.snap()
-            if (s != null && s.pkg != ig && s.pkg != "com.thony.prbot") {
+            if (s != null && s.pkg != ig && s.pkg != own) {
                 val pg = Page(s)
                 val pi = pg.panelInfo()
                 val texte = if (pi != null) s.sub(pi.root) else s.allText()
