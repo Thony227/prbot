@@ -63,7 +63,11 @@ class BotService : AccessibilityService() {
         if (event != null) Bot.screenRevision.update { it + 1L }
     }
 
-    override fun onInterrupt() {}
+    override fun onInterrupt() {
+        Bot.log("Service d'accessibilité interrompu : arrêt du moteur pour éviter les gestes aveugles.", 2)
+        Bot.serviceOn.value = false
+        Engine.stop()
+    }
 
     override fun onUnbind(intent: Intent?): Boolean {
         Engine.stop()

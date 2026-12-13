@@ -62,8 +62,11 @@ object Engine {
     }
 
     fun togglePause() {
-        Bot.paused.value = !Bot.paused.value
-        Bot.log(if (Bot.paused.value) "Mis en pause." else "Reprise.", 0)
+        val pause = !Bot.paused.value
+        Bot.paused.value = pause
+        Bot.activity.value = if (pause) BotActivity.PAUSED else BotActivity.READING
+        Bot.status.value = if (pause) "En pause" else "Reprise"
+        Bot.log(if (pause) "Mis en pause." else "Reprise.", 0)
     }
 
     /** Capture l'arbre d'accessibilité de l'écran actif après [seconds] s (le temps d'ouvrir l'appli voulue). */
@@ -411,9 +414,7 @@ private class Runner(private val svc: BotService) {
     }
 
     private suspend fun clickSuivante(): Boolean {
-        if (!clickBtn(RX_SUIVANTE, "Tâche suivante", 3000)) return false
-        delay(500)
-        return true
+        return clickBtn(RX_SUIVANTE, "Tâche suivante", 3000)
     }
 
     // ----------------------------------------------------------------- navigateur

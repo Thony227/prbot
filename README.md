@@ -1,20 +1,31 @@
-# GhostPR (version native Android)
+# GhostPR (application Android native)
 
-Application Android qui fait les tâches PR.SOCIAL (Instagram) toute seule, sans PC, sans Termux.
-Elle utilise un service d'accessibilité : elle lit l'écran de Chrome et d'Instagram et touche à ta place.
+GhostPR utilise un service d'accessibilité Android pour lire les éléments exposés par le navigateur et Instagram, puis interagir avec les écrans visibles.
 
-## Obtenir l'APK (depuis le téléphone)
-1. Mets ce dossier dans un dépôt GitHub (voir INSTALLATION.txt).
-2. GitHub compile tout seul : onglet **Actions** > « Build APK » (3 à 6 minutes).
-3. Télécharge **GhostPR.apk** dans **Releases > latest**, installe-le (autorise « sources inconnues »).
-4. Ouvre GhostPR > active le service d'accessibilité > ouvre pr.social dans Chrome > touche le bouton.
+## Construire l'APK
 
-## En cas de souci
-- L'appli affiche elle-même l'erreur si elle plante : bouton « Copier l'erreur ».
-- Onglet **Outils > Diagnostic** : capture ce que GhostPR voit et copie le texte.
-- Onglet **Réglages > Mode test** : lit les tâches sans rien faire sur Instagram.
+1. Ouvre le dépôt GitHub et sélectionne la branche de correction souhaitée.
+2. Dans **Actions**, attends la fin du workflow **Build APK**.
+3. Récupère l'artefact **GhostPR-apk** du workflow correspondant au commit.
+4. Installe l'APK sur Android et active le service d'accessibilité.
 
-## Limites de cette première version
-- Les tâches qui exigent une capture d'écran sont sautées.
-- Seul PR.SOCIAL est géré.
-- Non testée sur un vrai téléphone au moment de l'écriture : prévoir un tour de réglage via le diagnostic.
+## Fonctionnalités présentes dans le code
+
+- Lecture de l'arbre d'accessibilité et observation des événements de changement d'écran.
+- Navigation vers PR.SOCIAL et actualisation de la page courante.
+- Gestion des tâches Instagram reconnues par le parseur : suivi, J'aime, commentaire, story, vue, enregistrement et republication.
+- Capture et tentative de jonction d'une preuve lorsque la consigne l'exige.
+- Pause/reprise coopérative, compteur séparé des tâches détectées, commencées, validées, échouées et à vérifier.
+- Mode test et journal de diagnostic.
+
+## Limites à garder en tête
+
+- Une compilation réussie ne prouve pas le fonctionnement sur un téléphone réel.
+- La lecture repose principalement sur les éléments d'accessibilité exposés par les applications. L'OCR n'est pas encore intégré.
+- Les validations dépendent des états réellement présentés par PR.SOCIAL et Instagram. En cas de résultat incertain, GhostPR s'arrête et ne compte pas la tâche comme terminée.
+- Les captures d'écran nécessitent Android 11 ou plus et l'autorisation du service d'accessibilité.
+- Le comportement des navigateurs autres que Chrome/Firefox doit encore être vérifié sur appareil.
+
+## Diagnostic
+
+Dans **Outils > Diagnostic**, copie l'arbre d'accessibilité de l'écran actif. Le mode test permet d'analyser les missions sans effectuer d'action Instagram.
