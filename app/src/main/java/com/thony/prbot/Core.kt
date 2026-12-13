@@ -99,7 +99,7 @@ object Cfg {
         val d = Config()
         val configVersion = sp.getInt("configVersion", 0)
         state.value = Config(
-            speedPct = sp.getInt("speedPct", d.speedPct),
+            speedPct = sp.getInt("speedPct", d.speedPct).let { if (it == 182) 300 else it },
             betweenMin = if (configVersion < 2) 0 else sp.getInt("betweenMin", d.betweenMin),
             betweenMax = if (configVersion < 2) 0 else sp.getInt("betweenMax", d.betweenMax),
             startDelay = if (configVersion < 3) 0 else sp.getInt("startDelay", d.startDelay),
