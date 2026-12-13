@@ -1158,12 +1158,17 @@ private class Runner(private val svc: BotService) {
     /** Message « tâche en cours » : on cherche le bouton Continuer et on le touche. */
     private suspend fun continueIfInProgress(): Boolean {
         val pg = page() ?: return false
-        if (pg.find(RX_COMMENCER) != null || pg.find(RX_VERIFIER) != null || pg.find(RX_SUIVANTE) != null) return false
+        // Le message "tâche en cours" est prioritaire : certains panneaux gardent
+        // aussi un ancien bouton Commencer visible après actualisation.
+        if (pg.find(RX_SUIVANTE) != null || pg.find(RX_VERIFIER) != null) return false
         if (!RX_EN_COURS_MSG.containsMatchIn(Txt.norm(pg.s.allText()))) return false
         val b = pg.find(RX_CONTINUER_LARGE, 30) ?: return false
-        Bot.log("Message « tâche en cours » : je touche Continuer.", 0)
+        Bot.log("Message « tâche en cours » détecté : je reprends avec le bouton Continuer.", 0)
         click(b)
-        delay(800)
+        waitSnap(5000, 120) { snap ->
+            val p = Page(snap)
+            p.panelInfo() != null || p.find(RX_VERIFIER) != null
+        }
         return true
     }
 
