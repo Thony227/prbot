@@ -133,6 +133,7 @@ private val RX_PICK_APP = rx("^(mes fichiers|my files|fichiers|files|documents|g
 private val RX_ONCE = rx("^(une seule fois|just once|seulement cette fois)$")
 private val RX_NOT_THUMB = rx("appareil photo|camera|cam[ée]ra|parcourir|browse|dossier|folder|retour|navigate up|fermer|close|rechercher|search")
 private val RX_EN_COURS_MSG = rx("(t[âa]che en cours|vous avez (d[ée]j[àa] )?une t[âa]che|terminez (d'abord )?(votre|la) t[âa]che|finish your current task|task in progress)")
+private val RX_CONFLIT_EN_COURS = rx("vous avez (d[ée]j[àa] )?une autre t[âa]che en cours|vous avez une t[âa]che en cours|terminez (d'abord )?(votre|la) t[âa]che")
 private val RX_FICHIER = rx("choisir un fichier|choose file|parcourir|aucun fichier|no file chosen")
 
 private class Runner(private val svc: BotService) {
@@ -152,6 +153,7 @@ private class Runner(private val svc: BotService) {
     private val startedIds = HashSet<String>()
     private var echecsEnCours = 0
     private var bannerIgnoreUntil = 0L
+    private var lastContinueTapAt = 0L
     private var lastDebug = 0L
     private var lastAutoDump = 0L
 
@@ -403,7 +405,7 @@ private class Runner(private val svc: BotService) {
                 val pseudo = Regex("@([A-Za-z0-9._]+)").find(texte)?.groupValues?.get(1)
                 val tapNode = all.firstOrNull {
                         it.clickable && s.subNorm(it.idx).length < 100 &&
-                            rx("instagram|lien|link|profil|publication|reel|ouvrir").containsMatchIn(s.subNorm(it.idx)) &&
+                            rx("instagram\\.com/|lien instagram|link instagram").containsMatchIn(s.subNorm(it.idx)) &&
                             !rx("commencer|v[ée]rifier|continuer|fermer|annuler|suivante").containsMatchIn(s.subNorm(it.idx))
                     }
                 if (tapNode != null) {
@@ -830,12 +832,11 @@ private class Runner(private val svc: BotService) {
         } else if (pg.find(RX_CONTINUER) != null) {
             enCours = true
             clickBtn(RX_CONTINUER, "Continuer (étape)")
-        } else if (panel.liens.isEmpty()) {
-            return echec()
         }
 
-        // La perte de place doit être vue AVANT de dépenser l'action.
-        val lu = waitPanelOrPlace(6000)
+        // Après Commencer, le lien peut apparaître avec un léger délai.
+        // Si PR.social signale une autre tâche active, on reprend sa bannière Continuer.
+        val lu = waitStartedPanel(maxOf(5000L, cfg.linkWait * 100L))
         if (lu is String) {
             Bot.log("Toutes les places sont déjà prises : tâche suivante.", 0)
             skipTaken(mission.id)
@@ -843,6 +844,11 @@ private class Runner(private val svc: BotService) {
         }
         if (lu is PanelInfo) panel = lu.panel
         if (panel.preuve) box.need = true
+        if (panel.liens.isEmpty()) {
+            Bot.log("Le lien Instagram n'est toujours pas visible après le démarrage : aucune ouverture externe ne sera tentée.", 2)
+            autoDump()
+            return echec()
+        }
         if (panel.placesVides) {
             Bot.log("Toutes les places sont déjà prises : tâche suivante.", 0)
             skipTaken(mission.id)
@@ -1158,16 +1164,21 @@ private class Runner(private val svc: BotService) {
     /** Message « tâche en cours » : on cherche le bouton Continuer et on le touche. */
     private suspend fun continueIfInProgress(): Boolean {
         val pg = page() ?: return false
-        // Le message "tâche en cours" est prioritaire : certains panneaux gardent
-        // aussi un ancien bouton Commencer visible après actualisation.
         if (pg.find(RX_SUIVANTE) != null || pg.find(RX_VERIFIER) != null) return false
         if (!RX_EN_COURS_MSG.containsMatchIn(Txt.norm(pg.s.allText()))) return false
-        val b = pg.find(RX_CONTINUER_LARGE, 30) ?: return false
-        Bot.log("Message « tâche en cours » détecté : je reprends avec le bouton Continuer.", 0)
-        click(b)
-        waitSnap(5000, 120) { snap ->
+        if (now() - lastContinueTapAt < 5000L) return false
+
+        // Le bouton exact de la bannière est prioritaire; ne pas confondre
+        // « Ouvrir l'autre tâche » avec « Continuer ».
+        val b = pg.find(RX_CONTINUER, 24) ?: pg.find(RX_CONTINUER_LARGE, 30) ?: return false
+        Bot.log("Message « tâche en cours » détecté : je reprends avec le bouton Continuer.", 1)
+        lastContinueTapAt = now()
+        if (!click(b)) return false
+        waitSnap(4500, 100) { snap ->
             val p = Page(snap)
-            p.panelInfo() != null || p.find(RX_VERIFIER) != null
+            !RX_CONFLIT_EN_COURS.containsMatchIn(Txt.norm(snap.allText())) ||
+                p.find(RX_VERIFIER) != null ||
+                (p.panelInfo()?.panel?.liens?.isNotEmpty() == true)
         }
         return true
     }
@@ -1217,24 +1228,32 @@ private class Runner(private val svc: BotService) {
     }
 
     private suspend fun clickCommencer(): Boolean {
-        // Le bouton est parfois grisé quelques secondes : on attend qu'il s'active.
-        val end = now() + 12000
+        // Attente courte de l'activation, puis un seul clic.
+        val end = now() + 5000
+        var actif = false
         while (now() < end) {
             waitIfPaused()
-            val pg = page()
-            val n = pg?.find(RX_COMMENCER, 40, enabledOnly = true)
-            if (n != null && n.enabled) break
-            delay(120)
+            val n = page()?.find(RX_COMMENCER, 40, enabledOnly = true)
+            if (n != null && n.enabled) {
+                actif = true
+                break
+            }
+            delay(80)
         }
+        if (!actif || !clickBtn(RX_COMMENCER, "Commencer", 2500)) return false
+        Bot.log("[3/9] Bouton Commencer touché (un seul appui).", 1)
 
-        if (!clickBtn(RX_COMMENCER, "Commencer", 6000)) return false
-        Bot.log("[3/9] Bouton Commencer touché.", 0)
-        // Si le bouton est toujours actif après 2,5 s, l'appui n'a pas pris : on réessaie une fois.
-        val gone = waitSnap(2500, 150) { Page(it).find(RX_COMMENCER, 40, enabledOnly = true) == null }
-        if (gone == null) {
-            Bot.log("Commencer toujours visible : nouvel appui.", 0)
-            clickBtn(RX_COMMENCER, "Commencer", 2000)
-            delay(800)
+        // On confirme un changement d'état; surtout, on ne retape jamais Commencer à l'aveugle.
+        val transition = waitSnap(2200, 100) { snap ->
+            val p = Page(snap)
+            p.find(RX_COMMENCER, 40, enabledOnly = true) == null ||
+                RX_CONFLIT_EN_COURS.containsMatchIn(Txt.norm(snap.allText())) ||
+                Tasks.placesVides(Txt.norm(snap.allText()), strict = true) ||
+                (p.panelInfo()?.panel?.liens?.isNotEmpty() == true)
+        }
+        if (transition == null) {
+            Bot.log("Aucun changement visible après Commencer : aucun deuxième clic ne sera envoyé.", 2)
+            return false
         }
         return true
     }
@@ -1247,14 +1266,63 @@ private class Runner(private val svc: BotService) {
             val s = svc.snapSmart()
             if (s != null && s.pkg != ig && s.pkg != own) {
                 val pg = Page(s)
+                val all = Txt.norm(s.allText())
+                if (Tasks.placesVides(all, strict = true)) return "prise"
+
+                // Le panneau « une autre tâche est en cours » n'est pas la mission choisie.
+                // Il faut d'abord suivre Continuer sur la bannière de la tâche active.
+                if (RX_CONFLIT_EN_COURS.containsMatchIn(all) &&
+                    pg.find(RX_VERIFIER) == null && pg.find(RX_SUIVANTE) == null
+                ) {
+                    if (continueIfInProgress()) {
+                        delay(100)
+                        continue
+                    }
+                }
+
                 val pi = pg.panelInfo()
-                val texte = if (pi != null) s.sub(pi.root) else s.allText()
+                val texte = if (pi != null) s.sub(pi.root) else all
                 if (Tasks.placesVides(texte, strict = pi == null)) return "prise"
                 if (pi != null) return pi
             }
-            delay(100)
+            delay(90)
         }
         return null
+    }
+
+    /** Attend le vrai lien après Commencer; n'ouvre jamais Instagram depuis un pseudo. */
+    private suspend fun waitStartedPanel(timeoutMs: Long): Any? {
+        val end = now() + timeoutMs
+        var dernier: PanelInfo? = null
+        while (now() < end) {
+            waitIfPaused()
+            val s = svc.snapSmart()
+            if (s != null && s.pkg != ig && s.pkg != own) {
+                val pg = Page(s)
+                val all = Txt.norm(s.allText())
+                if (Tasks.placesVides(all, strict = true)) return "prise"
+
+                if (RX_CONFLIT_EN_COURS.containsMatchIn(all) &&
+                    pg.find(RX_VERIFIER) == null && pg.find(RX_SUIVANTE) == null
+                ) {
+                    if (continueIfInProgress()) {
+                        dernier = null
+                        delay(100)
+                        continue
+                    }
+                }
+
+                val pi = pg.panelInfo()
+                if (pi != null) {
+                    dernier = pi
+                    val panelText = s.sub(pi.root)
+                    if (Tasks.placesVides(panelText, strict = true)) return "prise"
+                    if (pi.panel.limite || pi.panel.liens.isNotEmpty()) return pi
+                }
+            }
+            delay(90)
+        }
+        return dernier
     }
 
     // ----------------------------------------------------------------- reprise / vérification
