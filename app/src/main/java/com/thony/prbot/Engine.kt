@@ -444,8 +444,20 @@ private class Runner(private val svc: BotService) {
 
     private suspend fun returnBrowser(): Boolean {
         val ok = ensureBrowser()
-        if (ok) delay(300)
-        return ok
+        if (!ok) return false
+        delay(300)
+        // Si le lien s'est ouvert dans un onglet Chrome (au lieu de l'appli), on referme cet onglet.
+        for (i in 0 until 3) {
+            val s = svc.snap() ?: break
+            if (s.pkg != browserPkg) break
+            val url = s.nodes.firstOrNull { it.id.endsWith(":id/url_bar") }?.let { Txt.norm(it.text.ifEmpty { it.desc }) } ?: ""
+            if (url.contains("instagram.com") && !url.contains("pr.social")) {
+                Bot.log("Chrome affiche Instagram : je ferme cet onglet.", 0)
+                svc.back()
+                delay(800)
+            } else break
+        }
+        return true
     }
 
     private suspend fun refreshPage() {
@@ -633,7 +645,10 @@ private class Runner(private val svc: BotService) {
 
     private suspend fun processOne(): Res {
         if (!ensureBrowser()) return Res.FAIL
-        if (!cfg.testMode && resumePending()) return Res.OK
+        if (!cfg.testMode) {
+            val reprise = resumePending()
+            if (reprise != null) return reprise
+        }
 
         val mission = openMission() ?: return Res.NONE
         var panel = mission.panel
@@ -858,6 +873,7 @@ private class Runner(private val svc: BotService) {
             }
             status("Vérification")
             when (verify(box)) {
+                "prise" -> return Res.SKIP
                 "ok" -> {
                     for (a in actions) Mem.memoriser(a.href)
                     echecsEnCours = 0
@@ -1038,6 +1054,19 @@ private class Runner(private val svc: BotService) {
         return false
     }
 
+    /** Écran « Toutes les places sont prises » avec le bouton Tâche suivante. */
+    private fun takenScreen(pg: Page): Boolean =
+        pg.find(RX_SUIVANTE) != null && Tasks.placesVides(Txt.norm(pg.s.allText()), strict = true)
+
+    /** Clique « Tâche suivante » ; "prise" si c'était l'écran « places prises », sinon "ok" (tâche validée). */
+    private suspend fun clickNext(): String {
+        val pg = page()
+        val taken = pg != null && takenScreen(pg)
+        clickSuivante()
+        if (taken) Bot.log("Toutes les places sont prises : tâche suivante.", 0)
+        return if (taken) "prise" else "ok"
+    }
+
     private suspend fun skipTaken(id: String?) {
         id?.let { ignorees.add(it) }
         if (!clickSuivante()) closePanel()
@@ -1096,31 +1125,33 @@ private class Runner(private val svc: BotService) {
 
     // ----------------------------------------------------------------- reprise / vérification
 
-    private suspend fun resumePending(): Boolean {
+    private suspend fun resumePending(): Res? {
         for (essai in 0 until 4) {
-            val pg = page() ?: return false
+            val pg = page() ?: return null
             if (pg.find(RX_SUIVANTE) != null) {
-                clickSuivante()
-                return true
+                val r = clickNext()
+                if (r == "ok") stat { it.copy(ok = it.ok + 1) }
+                return if (r == "prise") Res.SKIP else Res.OK
             }
             if (pg.find(RX_VERIFIER) != null) {
                 when (verify()) {
                     "ok" -> {
                         stat { it.copy(ok = it.ok + 1) }
-                        return true
+                        return Res.OK
                     }
+                    "prise" -> return Res.SKIP
                     "suite" -> continue
-                    else -> return false
+                    else -> return null
                 }
             }
             val banner = pg.find(RX_CONTINUER)
             if (banner != null && pg.panelInfo() == null) {
-                if (now() < bannerIgnoreUntil) return false
+                if (now() < bannerIgnoreUntil) return null
                 val card = pg.bannerCard(banner)
                 if (card.isNotEmpty() && Tasks.typeActif(card, cfg.types) == null) {
                     Bot.log("Bannière 'Tâche en cours' ignorée (type non supporté).", 0)
                     bannerIgnoreUntil = now() + 180_000
-                    return false
+                    return null
                 }
                 click(banner)
                 Bot.log("Tâche en cours reprise.", 0)
@@ -1133,9 +1164,9 @@ private class Runner(private val svc: BotService) {
                 waitSnap(3000) { Page(it).find(RX_VERIFIER) != null }
                 continue
             }
-            return false
+            return null
         }
-        return false
+        return null
     }
 
     private fun stateOf(pg: Page): String? {
@@ -1157,10 +1188,7 @@ private class Runner(private val svc: BotService) {
                 if (etat == null) delay(150)
             }
             when (etat) {
-                "suivante" -> {
-                    clickSuivante()
-                    return "ok"
-                }
+                "suivante" -> return clickNext()
                 "verifier" -> {
                     if (clics >= 3) {
                         Bot.log("Vérification refusée 3 fois par pr.social.", 2)
@@ -1184,10 +1212,7 @@ private class Runner(private val svc: BotService) {
                         if (pg != null && pg.panelInfo() == null && pg.find(RX_VERIFIER) == null) break
                         delay(200)
                     }
-                    if (apres == "suivante") {
-                        clickSuivante()
-                        return "ok"
-                    }
+                    if (apres == "suivante") return clickNext()
                     if (apres == "etape") return "suite"
                     val pg = page()
                     if (pg != null && pg.panelInfo() == null && pg.find(RX_VERIFIER) == null) {
@@ -1384,22 +1409,35 @@ private class Runner(private val svc: BotService) {
         }
         suspend fun tapLink(): Boolean {
             val pg = page() ?: return false
-            val pi = pg.panelInfo() ?: return false
-            val all = listOf(pg.s.nodes[pi.root]) + pg.s.descendants(pi.root)
+            val pi = pg.panelInfo()
+            val zone = if (pi != null) listOf(pg.s.nodes[pi.root]) + pg.s.descendants(pi.root) else pg.s.nodes
+            val web = zone.filter { pg.isWeb(it) && it.w > 20 && it.h > 10 }
             val node = if (a.href.startsWith("tap:")) {
                 val label = a.href.removePrefix("tap:")
-                all.firstOrNull { it.clickable && pg.s.subNorm(it.idx) == label }
+                web.firstOrNull { it.clickable && pg.s.subNorm(it.idx) == label }
             } else {
-                all.firstOrNull { n ->
+                // Le lien Instagram affiché dans la page (celui de la tâche) : on touche sa ligne, pas le bouton « copier ».
+                fun estCopie(n: N) = rx("copier|copy").containsMatchIn(n.label)
+                val exacts = web.filter { n ->
                     val h = pg.igHref(n)
-                    h != null && Tasks.analyserLien(h)?.href.equals(a.href, ignoreCase = true)
+                    h != null && !estCopie(n) && Tasks.analyserLien(h)?.href.equals(a.href, ignoreCase = true)
                 }
+                val tous = web.filter { n ->
+                    !estCopie(n) && (pg.igHref(n) != null || pg.s.subNorm(n.idx).let { it.contains("instagram.com") && it.length < 120 })
+                }
+                (exacts.ifEmpty { tous }).minByOrNull { (if (it.clickable) 0 else 1) * 1_000_000 + it.w * it.h }
             } ?: return false
             Bot.log("Je touche le lien Instagram dans la page.", 0)
-            return click(node)
+            return svc.tap(node.cx.coerceAtMost(node.r.left + maxOf(20, node.w / 2)), node.cy)
         }
 
-        val started = if (a.href.startsWith("tap:")) tapLink() else open()
+        // Comme à la main : on touche d'abord le lien affiché dans pr.social ; ouverture directe seulement en secours.
+        var tapPremier = false
+        val started = if (a.href.startsWith("tap:")) tapLink()
+        else {
+            tapPremier = tapLink()
+            tapPremier || open()
+        }
         if (!started) {
             Bot.log("Impossible d'ouvrir Instagram.", 3)
             return "introuvable" to null
@@ -1418,16 +1456,20 @@ private class Runner(private val svc: BotService) {
             }
             if (s.pkg != ig) {
                 if (sansIg == 0L) sansIg = now()
-                if (now() - sansIg > 1800 && relances < 3) {
+                if (now() - sansIg > (if (tapPremier && relances == 0) 3500 else 1800) && relances < 3) {
                     relances++
                     Bot.log("Instagram n'est pas au premier plan : relance $relances/3…", 2)
                     if (relances >= 2) {
                         svc.launchPackage(ig)
                         delay(800)
                     }
-                    // Ouverture directe sans effet : on touche le lien dans Chrome, comme un doigt.
-                    val tapped = s.pkg == browserPkg && tapLink()
-                    if (!tapped && !a.href.startsWith("tap:")) open()
+                    // Le toucher n'a rien ouvert : ouverture directe, puis nouveau toucher.
+                    if (relances == 1 && tapPremier && !a.href.startsWith("tap:")) {
+                        open()
+                    } else {
+                        val tapped = s.pkg == browserPkg && tapLink()
+                        if (!tapped && !a.href.startsWith("tap:")) open()
+                    }
                     sansIg = now()
                 }
                 delay(150)
