@@ -887,7 +887,6 @@ private class Runner(private val svc: BotService) {
                         return echec()
                     }
                     if (box.need) {
-                        delay(350)
                         val pr = svc.captureProof()
                         if (pr != null) {
                             box.proof = pr
@@ -1744,13 +1743,10 @@ private class Runner(private val svc: BotService) {
         }
         var ns = ns0
         if (det.commentField(ns) == null && det.commentBubble(ns) == null) {
-            val fin = now() + 7000
-            while (now() < fin) {
-                waitIfPaused()
-                delay(250)
-                ns = igNodes() ?: break
-                if (det.commentField(ns) != null || det.commentBubble(ns) != null) break
-            }
+            val ready = waitSnap(7000, 150) { snap ->
+                snap.pkg == ig && (det.commentField(snap.nodes) != null || det.commentBubble(snap.nodes) != null)
+            } ?: return "echec"
+            ns = ready.nodes
         }
         var field = det.commentField(ns)
         if (field == null) {
