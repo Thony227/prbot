@@ -333,13 +333,8 @@ fun HomeScreen() {
         Text("gains estimes cette session : $" + "%.4f".format(stats.earned), color = C.green, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         Spacer(Modifier.height(10.dp))
 
-        TermBox("rate-limit / heure", C.cyan) {
-            val frac = stats.hour.toFloat() / cfg.maxPerHour.coerceAtLeast(1)
-            Text("[${asciiBar(frac, 22)}]", color = C.cyan, fontSize = 13.sp)
-            Text(
-                "${stats.hour}/${cfg.maxPerHour} actions  (${(frac * 100).toInt()}%)   blocks=${stats.blocks}",
-                color = C.dim, fontSize = 11.sp,
-            )
+        TermBox("activité cette heure", C.cyan) {
+            Text("${stats.hour} actions Instagram enregistrées · ${stats.blocks} blocages détectés", color = C.dim, fontSize = 11.sp)
         }
 
         TermBox("live feed", C.green) {
@@ -572,15 +567,11 @@ fun SettingsScreen() {
             }
         }
 
-        TermBox("limites", C.amber) {
-            SliderRow("max actions / heure", cfg.maxPerHour, 20, 220) { v -> Cfg.update { it.copy(maxPerHour = v) } }
-            SliderRow("pause longue toutes les N tâches (0 = désactivée)", cfg.pauseEvery, 0, 40) { v -> Cfg.update { it.copy(pauseEvery = v) } }
-            SliderRow("pause longue min (s)", cfg.longPauseMin, 5, 120) { v ->
-                Cfg.update { it.copy(longPauseMin = v, longPauseMax = maxOf(it.longPauseMax, v + 1)) }
-            }
-            SliderRow("pause longue max (s)", cfg.longPauseMax, 6, 180) { v ->
-                Cfg.update { it.copy(longPauseMax = v, longPauseMin = minOf(it.longPauseMin, v - 1)) }
-            }
+        TermBox("limites de plateforme", C.amber) {
+            Text(
+                "GhostPR n'impose plus de quota horaire ni de pause périodique. Il attend uniquement les délais et restrictions effectivement détectés sur PR.SOCIAL ou Instagram.",
+                color = C.dim, fontSize = 11.sp, lineHeight = 15.sp,
+            )
         }
 
         TermBox("modules actifs", C.green) {

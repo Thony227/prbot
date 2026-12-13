@@ -229,15 +229,6 @@ private class Runner(private val svc: BotService) {
         stat { it.copy(hour = hourStamps.size) }
     }
 
-    private suspend fun waitHourlyCap() {
-        while (true) {
-            while (hourStamps.isNotEmpty() && now() - hourStamps.first() > 3600_000) hourStamps.removeFirst()
-            stat { it.copy(hour = hourStamps.size) }
-            if (hourStamps.size < cfg.maxPerHour) return
-            longPause("Plafond horaire atteint", 120.0, 240.0)
-        }
-    }
-
     private suspend fun respectGlobalLimit() {
         while (limiteGlobale > now()) {
             val left = (limiteGlobale - now()) / 1000.0
@@ -528,7 +519,6 @@ private class Runner(private val svc: BotService) {
         while (true) {
             waitIfPaused()
             respectGlobalLimit()
-            waitHourlyCap()
             status("Recherche d'une tâche")
             val res = try {
                 processOne()
@@ -788,7 +778,6 @@ private class Runner(private val svc: BotService) {
             if (restantes.isNotEmpty()) {
                 for (a in restantes) {
                     waitIfPaused()
-                    waitHourlyCap()
                     // Relecture avant chaque geste : consigne, place et limite bougent.
                     val fresh = page()?.panelInfo()?.panel
                     if (fresh != null) {
