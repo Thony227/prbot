@@ -28,6 +28,17 @@ data class Stats(
     val earned: Double = 0.0,
 )
 
+object PauseClock {
+    fun now(realNow: Long, paused: Boolean, pauseStartedAt: Long, pausedDuration: Long): Long {
+        val currentPause = if (paused && pauseStartedAt > 0L)
+            (realNow - pauseStartedAt).coerceAtLeast(0L) else 0L
+        return realNow - pausedDuration - currentPause
+    }
+
+    fun totalAfterResume(pausedDuration: Long, realNow: Long, pauseStartedAt: Long): Long =
+        if (pauseStartedAt > 0L) pausedDuration + (realNow - pauseStartedAt).coerceAtLeast(0L) else pausedDuration
+}
+
 enum class BotActivity { IDLE, READING, NAVIGATING, ACTION, VERIFYING, SUCCESS, ERROR, PROTECTION, PAUSED }
 
 /** État partagé entre le moteur, le service et l'interface. */

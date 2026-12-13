@@ -8,6 +8,14 @@ import org.junit.Test
 
 class TasksTest {
     @Test
+    fun pausedTimeDoesNotAdvanceTheExecutionClock() {
+        assertEquals(1100L, PauseClock.now(5000L, true, 1100L, 0L))
+        assertEquals(1100L, PauseClock.now(5000L, false, 0L, 3900L))
+        assertEquals(1200L, PauseClock.now(5100L, false, 0L, 3900L))
+        assertEquals(3900L, PauseClock.totalAfterResume(0L, 5000L, 1100L))
+    }
+
+    @Test
     fun detectsSupportedInstagramTaskTypes() {
         assertEquals("follow", Tasks.type("Suivre le compte @demo"))
         assertEquals("like", Tasks.type("Aimez cette publication"))

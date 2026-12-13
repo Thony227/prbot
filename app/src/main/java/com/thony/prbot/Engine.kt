@@ -72,8 +72,9 @@ object Engine {
         if (pause) {
             Bot.pauseStartedAt.value = instant
         } else {
-            val started = Bot.pauseStartedAt.value
-            if (started > 0L) Bot.pausedDuration.value += (instant - started).coerceAtLeast(0L)
+            Bot.pausedDuration.value = PauseClock.totalAfterResume(
+                Bot.pausedDuration.value, instant, Bot.pauseStartedAt.value,
+            )
             Bot.pauseStartedAt.value = 0L
         }
         Bot.paused.value = pause
@@ -190,12 +191,12 @@ private class Runner(private val svc: BotService) {
 
     private fun stat(f: (Stats) -> Stats) = Bot.stats.update(f)
 
-    private fun now(): Long {
-        val instant = SystemClock.elapsedRealtime()
-        val pauseEnCours = if (Bot.paused.value && Bot.pauseStartedAt.value > 0L)
-            (instant - Bot.pauseStartedAt.value).coerceAtLeast(0L) else 0L
-        return instant - Bot.pausedDuration.value - pauseEnCours
-    }
+    private fun now(): Long = PauseClock.now(
+        SystemClock.elapsedRealtime(),
+        Bot.paused.value,
+        Bot.pauseStartedAt.value,
+        Bot.pausedDuration.value,
+    )
 
     private fun markDetected(id: String) {
         if (detectedIds.add(id)) stat { it.copy(detected = it.detected + 1) }
