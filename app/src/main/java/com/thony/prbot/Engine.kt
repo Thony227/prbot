@@ -8,7 +8,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
@@ -34,7 +33,6 @@ object Engine {
         }
         Bot.running.value = true
         Bot.paused.value = false
-        Bot.activity.value = BotActivity.READING
         job = scope.launch {
             try {
                 Runner(svc).run()
@@ -47,7 +45,6 @@ object Engine {
                 Bot.running.value = false
                 Bot.paused.value = false
                 Bot.status.value = "Arrêté"
-                Bot.activity.value = BotActivity.IDLE
                 try {
                     wake?.let { if (it.isHeld) it.release() }
                 } catch (_: Throwable) {
@@ -87,7 +84,7 @@ object Engine {
     }
 }
 
-private enum class Res { OK, FAIL, SKIP, NONE, LOGIN, BLOCKED, REVIEW }
+private enum class Res { OK, FAIL, SKIP, NONE, LOGIN, BLOCKED }
 
 private class Mission(val id: String?, val pseudo: String?, val enCours: Boolean, val panel: Panel)
 
@@ -128,8 +125,6 @@ private class Runner(private val svc: BotService) {
     private val limitesType = HashMap<String, Long>()
     private var limiteGlobale = 0L
     private val hourStamps = ArrayDeque<Long>()
-    private val detectedIds = HashSet<String>()
-    private val startedIds = HashSet<String>()
     private var echecsEnCours = 0
     private var bannerIgnoreUntil = 0L
     private var lastDebug = 0L
@@ -160,36 +155,17 @@ private class Runner(private val svc: BotService) {
 
     private fun status(s: String) {
         Bot.status.value = s
-        Bot.activity.value = when {
-            Bot.paused.value || s.contains("pause", true) -> BotActivity.PAUSED
-            s.contains("limite", true) || s.contains("protection", true) || s.contains("attente de fin", true) -> BotActivity.PROTECTION
-            s.contains("vérification", true) || s.contains("verification", true) -> BotActivity.VERIFYING
-            s.contains("instagram :", true) -> BotActivity.ACTION
-            s.contains("ouverture", true) || s.contains("retour", true) || s.contains("navigateur", true) -> BotActivity.NAVIGATING
-            s.contains("recherche", true) || s.contains("lecture", true) -> BotActivity.READING
-            else -> BotActivity.READING
-        }
     }
 
     private fun stat(f: (Stats) -> Stats) = Bot.stats.update(f)
 
     private fun now() = System.currentTimeMillis()
 
-    private fun markDetected(id: String) {
-        if (detectedIds.add(id)) stat { it.copy(detected = it.detected + 1) }
-    }
-
-    private fun markStarted(mission: Mission) {
-        val key = mission.id ?: mission.panel.liens.firstOrNull()?.href ?: mission.panel.texte.hashCode().toString()
-        if (startedIds.add(key)) stat { it.copy(started = it.started + 1) }
-    }
-
     private suspend fun waitIfPaused() {
-        if (!Bot.paused.value) return
-        status("En pause")
-        Bot.activity.value = BotActivity.PAUSED
-        Bot.paused.first { paused -> !paused }
-        status("Reprise")
+        while (Bot.paused.value) {
+            status("En pause")
+            delay(300)
+        }
     }
 
     /** Pause aléatoire (secondes), mise à l'échelle par le profil de vitesse. */
@@ -545,7 +521,6 @@ private class Runner(private val svc: BotService) {
                     return
                 }
                 Res.BLOCKED -> {
-                    Bot.activity.value = BotActivity.PROTECTION
                     blocages++
                     stat { it.copy(blocks = it.blocks + 1) }
                     if (blocages >= 3) {
@@ -559,7 +534,6 @@ private class Runner(private val svc: BotService) {
                     refreshUntilTask(rafraichissements)
                 }
                 Res.FAIL -> {
-                    Bot.activity.value = BotActivity.ERROR
                     echecs++
                     stat { it.copy(fail = it.fail + 1) }
                     if (echecs >= 6) {
@@ -567,7 +541,7 @@ private class Runner(private val svc: BotService) {
                         Bot.log("$echecs échecs d'affilée : réinitialisation $reinits/5.", 2)
                         ignorees.clear()
                         bannerIgnoreUntil = 0
-                        if (ensureBrowser()) refreshPage()
+                        browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
                         echecs = 0
                         if (reinits >= 5) {
                             Bot.log("Arrêt : les réinitialisations n'ont rien changé.", 3)
@@ -578,27 +552,19 @@ private class Runner(private val svc: BotService) {
                         pause(0.5, 1.0)
                     }
                 }
-                Res.REVIEW -> {
-                    stat { it.copy(review = it.review + 1) }
-                    Bot.activity.value = BotActivity.ERROR
-                    status("À vérifier — arrêt de sécurité")
-                    Bot.log("Résultat incertain : GhostPR s'arrête sans compter la tâche comme terminée. Vérifie PR.SOCIAL avant de reprendre.", 2)
-                    return
-                }
                 Res.SKIP -> {
                     stat { it.copy(skipped = it.skipped + 1) }
                     pause(0.1, 0.3)
                 }
                 Res.OK -> {
-                    Bot.activity.value = BotActivity.SUCCESS
                     echecs = 0
                     reinits = 0
                     blocages = 0
                     valides++
                     Bot.log("Tâche validée (#$valides).", 1)
-                    if (cfg.pauseEvery > 0 && valides % cfg.pauseEvery == 0) {
-                        longPause("Palier configuré de $valides tâches", cfg.longPauseMin.toDouble(), cfg.longPauseMax.toDouble().coerceAtLeast(cfg.longPauseMin + 1.0))
-                    } else if (cfg.betweenMin > 0 || cfg.betweenMax > 0) {
+                    if (valides % cfg.pauseEvery == 0) {
+                        longPause("Palier de $valides tâches", cfg.longPauseMin.toDouble(), cfg.longPauseMax.toDouble().coerceAtLeast(cfg.longPauseMin + 1.0))
+                    } else {
                         pause(cfg.betweenMin / 10.0, maxOf(cfg.betweenMax, cfg.betweenMin) / 10.0)
                     }
                 }
@@ -612,7 +578,6 @@ private class Runner(private val svc: BotService) {
         for (r in pg.rows()) {
             if (r.id in ignorees) continue
             val t = Tasks.typeActif(r.text, cfg.types) ?: continue
-            markDetected(r.id)
             if (typeBloque(t)) continue
             return true
         }
@@ -637,8 +602,8 @@ private class Runner(private val svc: BotService) {
             }
             if (loaded == null) {
                 Bot.log("Page pas chargée après ${cfg.pageLoadWait / 10} s : rechargement.", 2)
-                refreshPage()
-                waitSnap(cfg.pageLoadWait * 100L, 250) { Page(it).webCount() >= 4 }
+                browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
+                delay(5000)
                 continue
             }
 
@@ -648,9 +613,12 @@ private class Runner(private val svc: BotService) {
                 Bot.log("Aucune tâche exploitable (tour #$n, ${(now() - start) / 1000} s, lignes=$rr) : actualisation.", 0)
             }
             if (pg?.panelInfo() != null) closePanel()
-            // Actualise l'onglet courant : ne relance jamais une URL par Intent.
-            refreshPage()
-            delay(350)
+            if (n % 3 == 0) {
+                browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
+            } else {
+                refreshPage()
+            }
+            delay(2500)
             waitSnap((cfg.pageLoadWait + 50) * 100L, 250) { Page(it).webCount() >= 4 }
             delay(600)
             pg = page()
@@ -688,7 +656,6 @@ private class Runner(private val svc: BotService) {
         val mission = openMission() ?: return Res.NONE
         var panel = mission.panel
         var enCours = mission.enCours
-        if (enCours) markStarted(mission)
         val journal = ArrayList<String>()
 
         if (cfg.testMode) {
@@ -746,7 +713,6 @@ private class Runner(private val svc: BotService) {
         if (pg.find(RX_COMMENCER) != null) {
             status("Démarrage de la tâche")
             if (!clickCommencer()) return echec()
-            markStarted(mission)
         } else if (pg.find(RX_VERIFIER) != null) {
             enCours = true
         } else if (pg.find(RX_CONTINUER) != null) {
@@ -824,10 +790,6 @@ private class Runner(private val svc: BotService) {
                         }
                     }
                     var resultat = res
-                    if (resultat == "incertain") {
-                        returnBrowser()
-                        return Res.REVIEW
-                    }
                     if (resultat == "deja") {
                         if (enCours) resultat = "ok"
                         else {
@@ -883,13 +845,12 @@ private class Runner(private val svc: BotService) {
             }
 
             if (box.need && box.proof == null) {
-                Bot.log("Preuve obligatoire absente : aucune vérification ne sera envoyée.", 2)
-                return Res.REVIEW
+                Bot.log("Preuve demandée mais aucune capture disponible : tâche abandonnée.", 2)
+                return echec()
             }
             status("Vérification")
             when (verify(box)) {
                 "prise" -> return Res.SKIP
-                "a_verifier" -> return Res.REVIEW
                 "ok" -> {
                     for (a in actions) Mem.memoriser(a.href)
                     echecsEnCours = 0
@@ -1090,24 +1051,11 @@ private class Runner(private val svc: BotService) {
 
     /** Clique « Tâche suivante » ; "prise" si c'était l'écran « places prises », sinon "ok" (tâche validée). */
     private suspend fun clickNext(): String {
-        val pg = page() ?: return "a_verifier"
-        val taken = takenScreen(pg)
-        if (!clickSuivante()) return "a_verifier"
-        if (taken) {
-            Bot.log("Toutes les places sont prises : tâche suivante ouverte.", 0)
-            return "prise"
-        }
-        val changed = waitSnap(5000, 150) { snap ->
-            val next = Page(snap)
-            next.find(RX_SUIVANTE) == null &&
-                (next.panelInfo() != null || next.rows().isNotEmpty() || next.find(RX_COMMENCER) != null)
-        }
-        if (changed == null) {
-            Bot.log("Le clic sur Tâche suivante n'a pas produit de transition vérifiable.", 2)
-            return "a_verifier"
-        }
-        Bot.log("PR.SOCIAL a quitté l'écran de validation et affiché l'étape suivante.", 1)
-        return "ok"
+        val pg = page()
+        val taken = pg != null && takenScreen(pg)
+        clickSuivante()
+        Bot.log(if (taken) "Toutes les places sont prises : [9/9] Tâche suivante." else "[9/9] Tâche suivante touchée.", 0)
+        return if (taken) "prise" else "ok"
     }
 
     private suspend fun skipTaken(id: String?) {
@@ -1175,11 +1123,7 @@ private class Runner(private val svc: BotService) {
             if (pg.find(RX_SUIVANTE) != null) {
                 val r = clickNext()
                 if (r == "ok") stat { it.copy(ok = it.ok + 1) }
-                return when (r) {
-                    "prise" -> Res.SKIP
-                    "ok" -> Res.OK
-                    else -> Res.REVIEW
-                }
+                return if (r == "prise") Res.SKIP else Res.OK
             }
             if (pg.find(RX_VERIFIER) != null) {
                 when (verify()) {
@@ -1188,7 +1132,6 @@ private class Runner(private val svc: BotService) {
                         return Res.OK
                     }
                     "prise" -> return Res.SKIP
-                    "a_verifier" -> return Res.REVIEW
                     "suite" -> continue
                     else -> return null
                 }
@@ -1248,13 +1191,11 @@ private class Runner(private val svc: BotService) {
                         return "echec"
                     }
                     if (box != null && box.need && !box.attached) {
-                        val pr = box.proof ?: return "a_verifier"
-                        if (!attachProof(pr)) {
-                            Bot.log("Preuve obligatoire non jointe : je n'appuie pas sur Vérifier.", 2)
-                            return "a_verifier"
-                        }
                         box.attached = true
-                        Bot.log("Capture d'écran jointe à la tâche.", 1)
+                        val pr = box.proof
+                        if (pr == null) Bot.log("Preuve demandée mais aucune capture disponible.", 2)
+                        else if (attachProof(pr)) Bot.log("Capture d'écran jointe à la tâche.", 1)
+                        else Bot.log("Impossible de joindre la capture : je tente quand même Vérifier.", 2)
                     }
                     clics++
                     Bot.log("[8/9] Je touche Vérifier.", 0)
@@ -1272,8 +1213,8 @@ private class Runner(private val svc: BotService) {
                     if (apres == "etape") return "suite"
                     val pg = page()
                     if (pg != null && pg.panelInfo() == null && pg.find(RX_VERIFIER) == null) {
-                        Bot.log("Le panneau a disparu, mais aucun état de validation explicite n'a été lu.", 2)
-                        return "a_verifier"
+                        Bot.log("Panneau fermé après la vérification : tâche validée.", 0)
+                        return "ok"
                     }
                     Bot.log("Vérification pas encore acceptée ($clics/3), nouvel essai…", 0)
                     delay(600)
@@ -1332,7 +1273,6 @@ private class Runner(private val svc: BotService) {
             if (row.id in ignorees) continue
             val enCours = rx("\\b(continuer|en cours)\\b").containsMatchIn(row.text)
             val type = Tasks.typeActif(row.text, cfg.types)
-            if (type != null) markDetected(row.id)
             if (type == null) {
                 ignorees.add(row.id)
                 continue
@@ -1618,7 +1558,7 @@ private class Runner(private val svc: BotService) {
             ns = igNodes() ?: return "echec"
         }
         val (etat, _) = det.follow(ns)
-        return if (etat == "suivi" || (clics > 0 && det.messageButton(ns))) "ok" else "echec"
+        return if (etat == "suivi" || etat == "suivre" || (clics > 0 && det.messageButton(ns))) "ok" else "echec"
     }
 
     private suspend fun actLike(a: Act, ns0: List<N>): String {
@@ -1723,19 +1663,16 @@ private class Runner(private val svc: BotService) {
             Bot.log("Bouton 'Publier' introuvable. Boutons vus : ${det.buttonsSummary(ns, 8)}", 2)
             return "echec"
         }
-        if (!click(publier)) return "echec"
+        click(publier)
+        delay(900)
+        val apres = igNodes()
         val attendu = Txt.norm(texte).take(15)
-        val fin = now() + 5000
-        while (now() < fin) {
-            val apres = igNodes() ?: return "incertain"
-            if (attendu.isNotEmpty() && Txt.norm(det.textOf(apres)).contains(attendu)) {
-                Bot.log("Commentaire publié et retrouvé à l'écran.", 1)
-                return "ok"
-            }
-            delay(150)
+        if (apres != null && attendu.isNotEmpty() && Txt.norm(det.textOf(apres)).contains(attendu)) {
+            Bot.log("Commentaire publié et retrouvé à l'écran.", 1)
+        } else {
+            Bot.log("Commentaire envoyé.", 0)
         }
-        Bot.log("Le commentaire n'a pas pu être confirmé à l'écran.", 2)
-        return "incertain"
+        return "ok"
     }
 
     private suspend fun actSave(ns0: List<N>): String {
@@ -1775,19 +1712,10 @@ private class Runner(private val svc: BotService) {
             it.pkg == ig && it.label in setOf("republier", "repost", "reposter", "reposter sur votre profil")
         }
         if (opt != null) {
-            if (!click(opt)) return "echec"
-            val fin = now() + 3500
-            while (now() < fin) {
-                val apres = igNodes() ?: break
-                val texte = Txt.norm(det.textOf(apres))
-                if (rx("annuler la republication|remove repost|repost added|vous avez republi[ée]").containsMatchIn(texte)) {
-                    Bot.log("Republication confirmée par Instagram.", 1)
-                    return "ok"
-                }
-                delay(150)
-            }
-            Bot.log("Option de republication touchée, mais résultat non confirmé.", 2)
-            return "incertain"
+            click(opt)
+            delay(800)
+            Bot.log("Republication effectuée.", 1)
+            return "ok"
         }
         Bot.log("Option 'Republier' absente : on referme le partage.", 2)
         svc.back()

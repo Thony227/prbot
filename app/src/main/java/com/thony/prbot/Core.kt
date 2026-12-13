@@ -15,12 +15,9 @@ import java.util.Locale
 data class LogLine(val t: Long, val level: Int, val msg: String)
 
 data class Stats(
-    val detected: Int = 0,
-    val started: Int = 0,
     val ok: Int = 0,
     val fail: Int = 0,
     val skipped: Int = 0,
-    val review: Int = 0,
     val blocks: Int = 0,
     val hour: Int = 0,
     val startedAt: Long = 0L,
@@ -28,15 +25,12 @@ data class Stats(
     val earned: Double = 0.0,
 )
 
-enum class BotActivity { IDLE, READING, NAVIGATING, ACTION, VERIFYING, SUCCESS, ERROR, PROTECTION, PAUSED }
-
 /** État partagé entre le moteur, le service et l'interface. */
 object Bot {
     val running = MutableStateFlow(false)
     val paused = MutableStateFlow(false)
     val serviceOn = MutableStateFlow(false)
     val status = MutableStateFlow("Prêt")
-    val activity = MutableStateFlow(BotActivity.IDLE)
     val stats = MutableStateFlow(Stats())
     val logs = MutableStateFlow<List<LogLine>>(emptyList())
 
@@ -50,8 +44,8 @@ object Bot {
 data class Config(
     val speedPct: Int = 100,           // 100 = normal ; plus grand = plus rapide
     // Attentes (en dixièmes de seconde)
-    val betweenMin: Int = 0,           // aucune pause artificielle entre deux tâches
-    val betweenMax: Int = 0,
+    val betweenMin: Int = 8,           // pause entre deux tâches
+    val betweenMax: Int = 18,
     val startDelay: Int = 4,           // avant d'appuyer sur Commencer
     val linkWait: Int = 90,            // attente max du lien Instagram après Commencer
     val igLoadWait: Int = 180,         // attente max d'ouverture d'Instagram
@@ -61,7 +55,7 @@ data class Config(
     val refreshWait: Int = 40,         // délai entre deux actualisations quand il n'y a pas de tâche
     val pageLoadWait: Int = 150,       // attente max du chargement de pr.social
     val maxPerHour: Int = 120,
-    val pauseEvery: Int = 0,           // 0 = désactivé ; seules les limites affichées par PR.SOCIAL déclenchent une attente
+    val pauseEvery: Int = 10,
     val longPauseMin: Int = 15,
     val longPauseMax: Int = 30,
     val types: Set<String> = Tasks.ALL_TYPES.toSet(),
