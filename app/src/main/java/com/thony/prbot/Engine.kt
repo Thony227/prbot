@@ -572,7 +572,7 @@ private class Runner(private val svc: BotService) {
             // 1) Laisser la page finir de charger (sans la recharger) : pr.social peut être lent.
             val loaded = waitSnap(15000, 250) { Page(it).webCount() >= 4 }
             var pg = page()
-            if (pg != null && taskAvailable(pg)) {
+            if (pg != null && taskAvailableScrolling(pg)) {
                 Bot.log("Tâche trouvée après $n tour(s) (${(now() - start) / 1000} s).", 0)
                 return
             }
@@ -598,7 +598,7 @@ private class Runner(private val svc: BotService) {
             waitSnap(20000, 250) { Page(it).webCount() >= 4 }
             delay(600)
             pg = page()
-            if (pg != null && taskAvailable(pg)) {
+            if (pg != null && taskAvailableScrolling(pg)) {
                 Bot.log("Tâche trouvée après $n actualisation(s) (${(now() - start) / 1000} s).", 0)
                 return
             }
@@ -641,11 +641,20 @@ private class Runner(private val svc: BotService) {
                 if (err != null || ns == null) {
                     Bot.log("[TEST] Instagram : ${err ?: "illisible"}", 2)
                 } else {
-                    val f = det.follow(ns).first
-                    val l = det.like(ns).first
+                    // Le profil met un moment à afficher ses boutons : on attend jusqu'à 5 s.
+                    var cur = ns
+                    var f = det.follow(cur).first
+                    var l = det.like(cur).first
+                    val fin = now() + 5000
+                    while (f == null && l == null && now() < fin) {
+                        delay(250)
+                        cur = igNodes() ?: break
+                        f = det.follow(cur).first
+                        l = det.like(cur).first
+                    }
                     Bot.log("[TEST] Instagram ouvert OK. Bouton Suivre : ${f ?: "non vu"} ; J'aime : ${l ?: "non vu"}", 1)
                 }
-                delay(1200)
+                delay(400)
                 returnBrowser()
                 delay(600)
             }
@@ -1025,9 +1034,11 @@ private class Runner(private val svc: BotService) {
             } else closePanel()
         }
 
+        var scrolls = 0
+        while (true) {
         pg = page() ?: return null
         val rowsRaw = pg.rows()
-        if (rowsRaw.isEmpty() && now() - lastDebug > 20_000) {
+        if (rowsRaw.isEmpty() && scrolls == 0 && now() - lastDebug > 20_000) {
             lastDebug = now()
             Bot.log("Aucune ligne de tâche lue. Boutons vus sur la page : ${pg.sample()}", 2)
         }
@@ -1107,8 +1118,40 @@ private class Runner(private val svc: BotService) {
             Bot.log("Mission retenue" + (if (enCours) " (en cours)" else "") + " : " + Tasks.decrire(p), 0)
             return Mission(row.id, pseudo, enCours, p)
         }
-        Bot.log("Aucune mission exploitable dans la liste.", 0)
+        // Plus rien d'exploitable à l'écran : la liste continue plus bas, on fait défiler.
+        if (scrolls >= 8 || !scrollList(up = false)) break
+        scrolls++
+        if (scrolls == 1) Bot.log("Liste défilée pour chercher d'autres tâches…", 0)
+        }
+        if (scrolls > 0) repeat(scrolls + 1) { scrollList(up = true) }
+        Bot.log("Aucune mission exploitable dans la liste (${scrolls} défilement(s)).", 0)
         return null
+    }
+
+    /** Fait défiler la page pr.social. Rend vrai si le contenu a bougé (donc pas encore au bout). */
+    private suspend fun scrollList(up: Boolean): Boolean {
+        val before = page()?.s?.allText()?.hashCode()
+        val w = svc.screenW
+        val h = svc.screenH
+        if (up) svc.swipe(w / 2, (h * 0.35).toInt(), w / 2, (h * 0.82).toInt(), 260)
+        else svc.swipe(w / 2, (h * 0.80).toInt(), w / 2, (h * 0.32).toInt(), 300)
+        delay(650)
+        val after = page()?.s?.allText()?.hashCode()
+        return before != after
+    }
+
+    /** Cherche une tâche exploitable à l'écran, puis plus bas dans la liste ; remonte si rien. */
+    private suspend fun taskAvailableScrolling(pg: Page): Boolean {
+        if (taskAvailable(pg)) return true
+        if (pg.panelInfo() != null) return false
+        var k = 0
+        while (k < 8 && scrollList(up = false)) {
+            k++
+            val p = page() ?: break
+            if (taskAvailable(p)) return true
+        }
+        repeat(k + 1) { scrollList(up = true) }
+        return false
     }
 
     // ----------------------------------------------------------------- Instagram
