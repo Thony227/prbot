@@ -182,7 +182,10 @@ private class Runner(private val svc: BotService) {
         Bot.status.value = s
         Bot.activity.value = when {
             Bot.paused.value || s.contains("pause", true) -> BotActivity.PAUSED
-            s.contains("limite", true) || s.contains("protection", true) || s.contains("attente de fin", true) -> BotActivity.PROTECTION
+            s.contains("erreur", true) || s.contains("échec", true) || s.contains("echec", true) ||
+                s.contains("à vérifier", true) || s.contains("incertain", true) -> BotActivity.ERROR
+            s.contains("limite", true) || s.contains("limit", true) || s.contains("restriction", true) ||
+                s.contains("protection", true) || s.contains("attente de fin", true) || s.contains("bloqu", true) -> BotActivity.PROTECTION
             s.contains("vérification", true) || s.contains("verification", true) -> BotActivity.VERIFYING
             s.contains("instagram :", true) -> BotActivity.ACTION
             s.contains("ouverture", true) || s.contains("retour", true) || s.contains("navigateur", true) -> BotActivity.NAVIGATING
