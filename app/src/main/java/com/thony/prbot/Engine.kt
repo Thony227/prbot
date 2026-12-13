@@ -105,7 +105,7 @@ object Engine {
     }
 }
 
-private enum class Res { OK, FAIL, SKIP, NONE, LOGIN, BLOCKED, REVIEW }
+private enum class Res { OK, FAIL, SKIP, NONE, LOGIN, BLOCKED, REVIEW, PENDING }
 
 private class Mission(val id: String?, val pseudo: String?, val enCours: Boolean, val panel: Panel)
 
@@ -651,8 +651,17 @@ private class Runner(private val svc: BotService) {
                     stat { it.copy(review = it.review + 1) }
                     Bot.activity.value = BotActivity.ERROR
                     status("À vérifier — arrêt de sécurité")
-                    Bot.log("Résultat incertain : GhostPR s'arrête sans compter la tâche comme terminée. Vérifie PR.SOCIAL avant de reprendre.", 2)
+                    Bot.log("Action non confirmée ou écran illisible : arrêt de sécurité. Aucune tâche n'est comptée comme terminée.", 2)
                     return
+                }
+                Res.PENDING -> {
+                    stat { it.copy(pending = it.pending + 1) }
+                    Bot.activity.value = BotActivity.SUCCESS
+                    status("Soumise — validation PR.SOCIAL en attente")
+                    Bot.log("Action envoyée à PR.SOCIAL. Validation différée : je passe immédiatement à la tâche suivante sans compter celle-ci comme terminée.", 1)
+                    echecs = 0
+                    reinits = 0
+                    blocages = 0
                 }
                 Res.SKIP -> {
                     stat { it.copy(skipped = it.skipped + 1) }
@@ -950,6 +959,7 @@ private class Runner(private val svc: BotService) {
             status("Vérification")
             when (verify(box)) {
                 "prise" -> return Res.SKIP
+                "pending" -> return Res.PENDING
                 "a_verifier" -> return Res.REVIEW
                 "ok" -> {
                     for (a in actions) Mem.memoriser(a.href)
@@ -1174,8 +1184,8 @@ private class Runner(private val svc: BotService) {
             Bot.log("Le clic sur Tâche suivante n'a pas produit de transition vérifiable.", 2)
             return "a_verifier"
         }
-        Bot.log("PR.SOCIAL a quitté l'écran de validation et affiché l'étape suivante.", 1)
-        return "ok"
+        Bot.log("PR.SOCIAL a affiché l'écran suivant. La validation de la tâche précédente n'est pas confirmée : statut en attente.", 1)
+        return "pending"
     }
 
     private suspend fun skipTaken(id: String?) {
@@ -1247,7 +1257,8 @@ private class Runner(private val svc: BotService) {
                 if (r == "ok") stat { it.copy(ok = it.ok + 1) }
                 return when (r) {
                     "prise" -> Res.SKIP
-                    "ok" -> Res.OK
+                    "ok" -> Res.PENDING
+                    "pending" -> Res.PENDING
                     else -> Res.REVIEW
                 }
             }
@@ -1312,7 +1323,10 @@ private class Runner(private val svc: BotService) {
                 if (etat == null) delay(150)
             }
             when (etat) {
-                "suivante" -> return clickNext()
+                "suivante" -> {
+                    val next = clickNext()
+                    return if (next == "ok") "pending" else next
+                }
                 "verifier" -> {
                     if (clics >= 3) {
                         Bot.log("Vérification refusée 3 fois par pr.social.", 2)
@@ -1340,12 +1354,15 @@ private class Runner(private val svc: BotService) {
                         if (pg != null && pg.panelInfo() == null && pg.find(RX_VERIFIER) == null) break
                         delay(200)
                     }
-                    if (apres == "suivante") return clickNext()
+                    if (apres == "suivante") {
+                        val next = clickNext()
+                        return if (next == "ok") "pending" else next
+                    }
                     if (apres == "etape") return "suite"
                     val pg = page()
                     if (pg != null && pg.panelInfo() == null && pg.find(RX_VERIFIER) == null) {
-                        Bot.log("Le panneau a disparu, mais aucun état de validation explicite n'a été lu.", 2)
-                        return "a_verifier"
+                        Bot.log("Le panneau de validation a disparu sans résultat explicite. Je classe la tâche en attente et poursuis la recherche d'une nouvelle mission.", 1)
+                        return "pending"
                     }
                     Bot.log("Vérification pas encore acceptée ($clics/3), nouvel essai…", 0)
                     delay(600)
