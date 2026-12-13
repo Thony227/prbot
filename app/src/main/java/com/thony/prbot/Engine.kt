@@ -1012,7 +1012,7 @@ private class Runner(private val svc: BotService) {
             return false
         }
         Bot.log("Je touche le champ fichier : '${node.label.take(30)}'", 0)
-        svc.tap(node.cx, node.cy)
+        if (!svc.tap(node.cx, node.cy)) return false
         val ok = pickFile(proof, b)
         if (!ok) {
             repeat(2) {
@@ -1046,7 +1046,11 @@ private class Runner(private val svc: BotService) {
             val inPage = s.pkg == b && (pgx.panelInfo() != null || pgx.find(RX_VERIFIER) != null ||
                 pgx.find(RX_COMMENCER) != null || pgx.find(RX_SUIVANTE) != null || pgx.find(RX_CONTINUER) != null)
             if (inPage) {
-                if (sawPicker || Txt.norm(s.allText()).contains(nameN)) return true
+                if (Txt.norm(s.allText()).contains(nameN)) return true
+                if (sawPicker) {
+                    Bot.log("Le sélecteur est revenu, mais le nom du fichier n'est pas visible : preuve non confirmée.", 2)
+                    return false
+                }
                 if (now() - t0 > 6000) {
                     Bot.log("Le sélecteur de fichiers ne s'est pas ouvert.", 2)
                     return false
@@ -1083,8 +1087,7 @@ private class Runner(private val svc: BotService) {
                 ?: ns.firstOrNull { (it.text + " " + it.desc).lowercase().contains("preuve_") && it.w > 40 }
             if (byName != null) {
                 Bot.log("Sélecteur : fichier choisi par son nom.", 0)
-                svc.click(byName)
-                tapNode(byName)
+                if (svc.click(byName)) tapNode(byName)
                 continue
             }
             // 4) première vignette (la plus récente)
