@@ -1832,11 +1832,13 @@ private class Runner(private val svc: BotService) {
         var ns = ns0
         if (!det.mediaVisible(ns)) {
             scrollTop(ns)
-            delay(250)
-            ns = igNodes() ?: return "incertain"
+            ns = waitSnap(2500, 150) { snap ->
+                snap.pkg == ig && det.mediaVisible(snap.nodes)
+            }?.nodes ?: return "incertain"
         }
         Bot.log("Visionnage demandé : $d s…", 0)
-        val end = now() + (maxOf(2.0, d * 0.85) * 1000).toLong()
+        // Le temps demandé est intégralement respecté ; le chronomètre est figé pendant Pause.
+        val end = now() + d * 1000L
         while (now() < end) {
             waitIfPaused()
             ns = igNodes() ?: return "incertain"
@@ -1845,6 +1847,7 @@ private class Runner(private val svc: BotService) {
                 return "bloque"
             }
             if (det.loginScreen(ns)) return "login"
+            if (!det.mediaVisible(ns)) return "incertain"
             delay(250)
         }
         return "ok"
