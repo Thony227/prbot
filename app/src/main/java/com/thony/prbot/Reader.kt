@@ -20,7 +20,7 @@ class N(
     val enabled: Boolean,
     val editable: Boolean,
     val r: Rect,
-    val info: AccessibilityNodeInfo,
+    val info: AccessibilityNodeInfo?,
 ) {
     val t: String = Txt.norm(text)
     val d: String = Txt.norm(desc)
