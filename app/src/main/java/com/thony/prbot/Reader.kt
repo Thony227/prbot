@@ -33,12 +33,43 @@ class N(
 }
 
 /** Photo de l'écran actif : liste aplatie des éléments visibles. */
-class Snap(val pkg: String, val nodes: List<N>) {
-    private val kids: Array<MutableList<Int>> = Array(nodes.size) { mutableListOf() }
+class Snap(val pkg: String, sourceNodes: List<N>) {
+    /*
+     * Les index externes ne sont pas toujours contigus après fusion OCR/accessibilité.
+     * On reconstruit systématiquement un arbre dont idx == position dans nodes.
+     * Cela empêche sub()/children()/descendants() d'accéder hors limites.
+     */
+    val nodes: List<N>
+    private val kids: Array<MutableList<Int>>
     private val cache = HashMap<Int, String>()
 
     init {
-        for (n in nodes) if (n.parent >= 0) kids[n.parent].add(n.idx)
+        val remap = HashMap<Int, Int>(sourceNodes.size)
+        sourceNodes.forEachIndexed { position, node -> remap[node.idx] = position }
+        nodes = sourceNodes.mapIndexed { position, node ->
+            N(
+                idx = position,
+                parent = remap[node.parent] ?: -1,
+                depth = node.depth,
+                pkg = node.pkg,
+                cls = node.cls,
+                id = node.id,
+                text = node.text,
+                desc = node.desc,
+                url = node.url,
+                clickable = node.clickable,
+                selected = node.selected,
+                checked = node.checked,
+                enabled = node.enabled,
+                editable = node.editable,
+                r = Rect(node.r),
+                info = node.info,
+            )
+        }
+        kids = Array(nodes.size) { mutableListOf() }
+        for (node in nodes) {
+            if (node.parent in nodes.indices) kids[node.parent].add(node.idx)
+        }
     }
 
     /** Texte brut de l'élément et de tous ses descendants. */
