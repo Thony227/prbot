@@ -225,8 +225,11 @@ class IgDetect(private val pkg: String, private val w: Int, private val h: Int) 
         val selected = HashSet<Int>()
         for (anchor in anchors) {
             selected.add(anchor.idx)
-            selected.add(anchor.parent)
-            ns.filter { it.parent == anchor.parent || it.parent == anchor.idx }.forEach { selected.add(it.idx) }
+            if (anchor.parent >= 0) {
+                selected.add(anchor.parent)
+                ns.filter { it.parent == anchor.parent }.forEach { selected.add(it.idx) }
+            }
+            ns.filter { it.parent == anchor.idx }.forEach { selected.add(it.idx) }
         }
         return ns.filter { it.idx in selected }
             .flatMap { listOf(it.t, it.d) }
