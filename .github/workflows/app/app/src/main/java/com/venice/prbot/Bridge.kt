@@ -77,6 +77,10 @@ object Bridge {
         return out[0] ?: ""
     }
 
+    @JvmStatic fun screenState(): String {
+        return InstaAccessibility.instance?.screenStateJson() ?: ""
+    }
+
     @JvmStatic fun dump(): String {
         if (!awaitIfRunning()) return ""
         val svc = InstaAccessibility.instance ?: return ""
