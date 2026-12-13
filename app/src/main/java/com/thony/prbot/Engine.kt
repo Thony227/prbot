@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.random.Random
@@ -215,9 +216,13 @@ private class Runner(private val svc: BotService) {
     private suspend fun waitSnap(timeoutMs: Long, stepMs: Long = 120, cond: (Snap) -> Boolean): Snap? {
         val end = now() + timeoutMs
         while (now() < end) {
+            val revision = Bot.screenRevision.value
             val s = svc.snap()
             if (s != null && cond(s)) return s
-            delay(stepMs)
+            val left = (end - now()).coerceAtLeast(1L)
+            withTimeoutOrNull(minOf(stepMs, left)) {
+                Bot.screenRevision.first { it != revision }
+            }
         }
         return null
     }
@@ -395,19 +400,13 @@ private class Runner(private val svc: BotService) {
     }
 
     private suspend fun clickBtn(re: Regex, label: String, timeoutMs: Long = 4000, maxLen: Int = 40): Boolean {
-        val end = now() + timeoutMs
-        while (now() < end) {
-            val pg = page()
-            val n = pg?.find(re, maxLen)
-            if (n != null) {
-                if (click(n)) {
-                    Bot.log("Bouton '$label' touché.", 0)
-                    return true
-                }
-            }
-            delay(150)
+        val found = waitSnap(timeoutMs, 150) { Page(it).find(re, maxLen) != null }
+        val n = found?.let { Page(it).find(re, maxLen) }
+        if (n != null && click(n)) {
+            Bot.log("Bouton '$label' touché.", 0)
+            return true
         }
-        Bot.log("Bouton '$label' introuvable.", 2)
+        Bot.log("Bouton '$label' introuvable ou non cliquable.", 2)
         return false
     }
 

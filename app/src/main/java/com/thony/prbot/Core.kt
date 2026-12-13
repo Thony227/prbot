@@ -37,6 +37,7 @@ object Bot {
     val serviceOn = MutableStateFlow(false)
     val status = MutableStateFlow("Prêt")
     val activity = MutableStateFlow(BotActivity.IDLE)
+    val screenRevision = MutableStateFlow(0L)
     val stats = MutableStateFlow(Stats())
     val logs = MutableStateFlow<List<LogLine>>(emptyList())
 
