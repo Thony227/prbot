@@ -11,11 +11,41 @@ class InstaAccessibility : AccessibilityService() {
 
     companion object { @Volatile var instance: InstaAccessibility? = null }
 
+    @Volatile private var lastPackage: String = ""
+    @Volatile private var lastClass: String = ""
+    @Volatile private var lastEventType: Int = 0
+    @Volatile private var lastEventAt: Long = 0L
+    @Volatile private var windowChanges: Long = 0L
+
     override fun onServiceConnected() { instance = this }
 
     override fun onDestroy() { instance = null; super.onDestroy() }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    // Observe screen transitions without triggering clicks or changing the user's UI.
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        lastPackage = event.packageName?.toString().orEmpty()
+        lastClass = event.className?.toString().orEmpty()
+        lastEventType = event.eventType
+        lastEventAt = System.currentTimeMillis()
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            windowChanges += 1
+        }
+    }
+
+    fun screenStateJson(): String {
+        val root = rootInActiveWindow
+        return JSONObject().apply {
+            put("package", lastPackage)
+            put("eventClass", lastClass)
+            put("eventType", lastEventType)
+            put("eventAt", lastEventAt)
+            put("windowChanges", windowChanges)
+            put("activeClass", root?.className?.toString().orEmpty())
+            put("hasActiveWindow", root != null)
+        }.toString()
+    }
 
     override fun onInterrupt() {}
 
