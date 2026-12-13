@@ -323,6 +323,10 @@ private class Runner(private val svc: BotService) {
             }
             if (best != null) return best
             for (n in s.nodes) {
+                // OCR supplies text, never a standalone hit target. Match it through
+                // the containing accessibility node so an OCR word cannot be tapped
+                // as if it were an actual button or link.
+                if (n.info == null) continue
                 val l = n.label
                 if (l.isNotEmpty() && l.length <= maxLen && re.containsMatchIn(l)) return n
             }
@@ -1347,12 +1351,22 @@ private class Runner(private val svc: BotService) {
                     Bot.log("[8/9] Je touche Vérifier une seule fois : aucune attente de validation distante.", 0)
                     if (!clickBtn(RX_VERIFIER, "Vérifier")) return "a_verifier"
                     Bot.log("Soumission envoyée. Recherche immédiate de « Tâche suivante »…", 0)
-                    val nextButton = waitSnap(8000, 120) { Page(it).find(RX_SUIVANTE) != null }
-                    if (nextButton != null) {
-                        val next = clickNext()
-                        return if (next == "pending" || next == "prise") next else "a_verifier"
+                    val nextState = waitSnap(8000, 120) {
+                        val current = Page(it)
+                        current.find(RX_SUIVANTE) != null || current.rows().isNotEmpty()
                     }
-                    Bot.log("Le bouton « Tâche suivante » n'est pas encore visible. Aucune seconde vérification n'est envoyée.", 2)
+                    if (nextState != null) {
+                        val nextPage = Page(nextState)
+                        if (nextPage.find(RX_SUIVANTE) != null) {
+                            val next = clickNext()
+                            return if (next == "pending" || next == "prise") next else "a_verifier"
+                        }
+                        if (nextPage.rows().isNotEmpty()) {
+                            Bot.log("La liste des missions est déjà affichée (bouton suivant absent) : reprise directe de la recherche.", 0)
+                            return "pending"
+                        }
+                    }
+                    Bot.log("Ni bouton suivant ni liste de missions lisible après l'envoi : état à vérifier, aucune seconde soumission.", 2)
                     return "a_verifier"
                 }
                 "etape" -> return "suite"
