@@ -1048,6 +1048,10 @@ private class Runner(private val svc: BotService) {
             if (inPage) {
                 if (Txt.norm(s.allText()).contains(nameN)) return true
                 if (sawPicker) {
+                    val attached = waitSnap(2500, 150) { page ->
+                        page.pkg == b && Txt.norm(page.allText()).contains(nameN)
+                    }
+                    if (attached != null) return true
                     Bot.log("Le sélecteur est revenu, mais le nom du fichier n'est pas visible : preuve non confirmée.", 2)
                     return false
                 }
