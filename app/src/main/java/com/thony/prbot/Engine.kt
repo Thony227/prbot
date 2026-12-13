@@ -526,6 +526,21 @@ private class Runner(private val svc: BotService) {
     }
 
     private suspend fun refreshPage() {
+        if (browserPkg != null && svc.activePkg() != browserPkg) {
+            if (!ensureBrowser()) return
+        }
+        val snap = svc.snap()
+        val refresh = snap?.nodes?.firstOrNull { node ->
+            node.pkg == browserPkg && node.enabled &&
+                (node.id.contains("refresh", true) || node.id.contains("reload", true) ||
+                    rx("^(actualiser|recharger|refresh|reload)$").containsMatchIn(node.label)) &&
+                (node.clickable || node.buttonLike)
+        }
+        if (refresh != null && click(refresh)) {
+            Bot.log("Actualisation de l'onglet PR.SOCIAL existant.", 0)
+            return
+        }
+        // Repli navigateur : pull-to-refresh dans l'onglet actif, jamais d'Intent ACTION_VIEW.
         val w = svc.screenW
         val h = svc.screenH
         svc.swipe(w / 2, (h * 0.30).toInt(), w / 2, (h * 0.78).toInt(), 380)
