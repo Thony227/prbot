@@ -1577,11 +1577,23 @@ private class Runner(private val svc: BotService) {
 
         // Le lien met parfois un instant à apparaître après « Commencer » : on l'attend, sans jamais ouvrir Instagram autrement.
         var touche = false
-        val finLien = now() + cfg.linkWait * 100L
+        var secoursOuvert = false
+        val debutLien = now()
+        val finLien = debutLien + cfg.linkWait * 100L
         while (now() < finLien && !touche) {
             waitIfPaused()
             touche = tapLink()
-            if (!touche) delay(400)
+            // Chrome n'expose pas toujours le lien comme nœud accessible.
+            // Pour une cible Instagram explicitement extraite de la mission, ouverture directe une seule fois.
+            if (!touche && !secoursOuvert && now() - debutLien >= 1800L &&
+                a.href.startsWith("https://www.instagram.com/") &&
+                Tasks.analyserLien(a.href) != null
+            ) {
+                secoursOuvert = true
+                Bot.log("Lien absent de l'arbre d'accessibilité : ouverture de la cible exacte lue dans la mission.", 1)
+                touche = svc.openUrl(a.href, ig)
+            }
+            if (!touche) delay(250)
         }
         if (!touche) {
             Bot.log("[4/9] Le lien Instagram n'est pas affiché dans pr.social : je n'ouvre pas Instagram.", 2)
