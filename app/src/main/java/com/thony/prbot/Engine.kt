@@ -466,7 +466,7 @@ private class Runner(private val svc: BotService) {
     }
 
     private suspend fun clickSuivante(): Boolean {
-        return clickBtn(RX_SUIVANTE, "Tâche suivante", 3000)
+        return clickBtn(RX_SUIVANTE, "Tâche suivante", 1800)
     }
 
     // ----------------------------------------------------------------- navigateur
@@ -1598,7 +1598,7 @@ private class Runner(private val svc: BotService) {
         val h = svc.screenH
         if (up) svc.swipe(w / 2, (h * 0.35).toInt(), w / 2, (h * 0.82).toInt(), 260)
         else svc.swipe(w / 2, (h * 0.80).toInt(), w / 2, (h * 0.32).toInt(), 300)
-        delay(650)
+        delay(320)
         val after = page()?.s?.allText()?.hashCode()
         return before != after
     }
@@ -1668,7 +1668,7 @@ private class Runner(private val svc: BotService) {
             waitIfPaused()
             // Seul le lien Instagram réellement présent et visible dans le panneau PR.SOCIAL est cliquable.
             touche = tapLink()
-            if (!touche) delay(250)
+            if (!touche) delay(120)
         }
         if (!touche) {
             Bot.log("[4/9] Le lien Instagram n'est pas affiché dans pr.social : je n'ouvre pas Instagram.", 2)
