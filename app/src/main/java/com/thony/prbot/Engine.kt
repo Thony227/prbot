@@ -1740,16 +1740,20 @@ private class Runner(private val svc: BotService) {
 
     private suspend fun actView(duree: Int, ns0: List<N>): String {
         val d = duree.coerceIn(2, 60)
-        if (!det.mediaVisible(ns0)) {
-            scrollTop(ns0)
-            delay(300)
-            if (igNodes() == null) return "echec"
+        var ns = ns0
+        if (!det.mediaVisible(ns)) {
+            scrollTop(ns)
+            delay(250)
+            ns = igNodes() ?: return "incertain"
         }
         Bot.log("Visionnage demandé : $d s…", 0)
         val end = now() + (maxOf(2.0, d * 0.85) * 1000).toLong()
         while (now() < end) {
-            delay(250)
             waitIfPaused()
+            ns = igNodes() ?: return "incertain"
+            if (det.blocked(ns)) return "bloque"
+            if (det.loginScreen(ns)) return "login"
+            delay(250)
         }
         return "ok"
     }

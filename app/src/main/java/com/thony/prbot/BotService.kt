@@ -278,6 +278,10 @@ class BotService : AccessibilityService() {
     /** Prend une capture (pastille masquée) et l'enregistre dans Images/PRSocial. */
     suspend fun captureProof(): Proof? {
         if (Build.VERSION.SDK_INT < 30) return null
+        if (activePkg() != Cfg.state.value.igPackage) {
+            Bot.log("Capture refusée : l'écran actif n'est pas Instagram.", 2)
+            return null
+        }
         Overlay.hideForShot(true)
         kotlinx.coroutines.delay(150)
         var shot: Bitmap? = null
