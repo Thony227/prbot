@@ -145,7 +145,7 @@ object Tasks {
     /** Durée explicitement affichée par la plateforme (secondes), ou 0 si elle est illisible. */
     fun delaiLimite(texte: String?): Int {
         val t = Txt.norm(texte ?: "")
-        if (!rx("limite|limit|restriction|restricted|blocked|temporarily|try again|réessay|attendez|attendre|wait|disponible|available|reviendra|après|after").containsMatchIn(t)) return 0
+        if (!rx("limite|limit|restrict|restriction|restricted|blocked|bloqu|temporarily|try again|réessay|attendez|attendre|wait|disponible|available|reviendra|après|after").containsMatchIn(t)) return 0
         val h = rx("(\\d{1,2})\\s*(?:h\\b|heures?|hour)").find(t)
         val m = rx("(\\d{1,3})\\s*(?:min|minutes?)").find(t)
         if (h != null || m != null) {

@@ -201,14 +201,38 @@ class IgDetect(private val pkg: String, private val w: Int, private val h: Int) 
     }
 
     fun blocked(ns: List<N>): Boolean {
-        for (e in ns) {
-            for (label in listOf(e.t, e.d)) {
-                if (label.isEmpty()) continue
-                if (Tasks.MESSAGES_BLOCAGE.any { label.contains(it) }) return true
-                if (label.length <= 70 && Tasks.MESSAGES_BLOCAGE_COURTS.any { label.contains(it) }) return true
+        return ns.any { e ->
+            listOf(e.t, e.d).any { label ->
+                label.isNotEmpty() && (
+                    Tasks.MESSAGES_BLOCAGE.any { label.contains(it, ignoreCase = true) } ||
+                    (label.length <= 70 && Tasks.MESSAGES_BLOCAGE_COURTS.any { label.contains(it, ignoreCase = true) })
+                )
             }
         }
-        return false
+    }
+
+    /** Texte de la fenêtre de restriction et de ses éléments voisins, sans lire toute la légende. */
+    fun blockText(ns: List<N>): String {
+        val anchors = ns.filter { e ->
+            listOf(e.t, e.d).any { label ->
+                label.isNotEmpty() && (
+                    Tasks.MESSAGES_BLOCAGE.any { label.contains(it, ignoreCase = true) } ||
+                    (label.length <= 70 && Tasks.MESSAGES_BLOCAGE_COURTS.any { label.contains(it, ignoreCase = true) })
+                )
+            }
+        }
+        if (anchors.isEmpty()) return ""
+        val selected = HashSet<Int>()
+        for (anchor in anchors) {
+            selected.add(anchor.idx)
+            selected.add(anchor.parent)
+            ns.filter { it.parent == anchor.parent || it.parent == anchor.idx }.forEach { selected.add(it.idx) }
+        }
+        return ns.filter { it.idx in selected }
+            .flatMap { listOf(it.t, it.d) }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" ")
     }
 
     fun loginScreen(ns: List<N>): Boolean =

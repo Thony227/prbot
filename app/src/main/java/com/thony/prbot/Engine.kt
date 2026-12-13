@@ -1590,7 +1590,7 @@ private class Runner(private val svc: BotService) {
             val ns = s.nodes
             val d = det
             if (d.blocked(ns)) {
-                delaiBlocage = Tasks.delaiLimite(d.textOf(ns))
+                delaiBlocage = Tasks.delaiLimite(d.blockText(ns))
                 return "bloque" to null
             }
             if (d.loginScreen(ns)) return "login" to null
