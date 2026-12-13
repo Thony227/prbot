@@ -443,13 +443,21 @@ private class Runner(private val svc: BotService) {
     }
 
     private suspend fun clickBtn(re: Regex, label: String, timeoutMs: Long = 4000, maxLen: Int = 40): Boolean {
-        val found = waitSnap(timeoutMs, 150) { Page(it).find(re, maxLen) != null }
-        val n = found?.let { Page(it).find(re, maxLen) }
-        if (n != null && click(n)) {
-            Bot.log("Bouton '$label' touché.", 0)
-            return true
+        val end = now() + timeoutMs
+        var attempts = 0
+        while (now() < end && attempts < 3) {
+            val left = (end - now()).coerceAtLeast(1L)
+            val found = waitSnap(minOf(1000L, left), 150) { Page(it).find(re, maxLen) != null }
+            val n = found?.let { Page(it).find(re, maxLen) }
+            if (n != null) {
+                attempts++
+                if (click(n)) {
+                    Bot.log("Bouton '$label' touché.", 0)
+                    return true
+                }
+            }
         }
-        Bot.log("Bouton '$label' introuvable ou non cliquable.", 2)
+        Bot.log("Bouton '$label' introuvable ou non cliquable après $attempts tentative(s).", 2)
         return false
     }
 
