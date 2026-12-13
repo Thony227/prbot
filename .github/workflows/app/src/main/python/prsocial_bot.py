@@ -363,13 +363,18 @@ def purger_preuves():
 # GÉNÉRAL
 # ==================================================
 def pause(minimum, maximum=None):
+    if not Bridge.awaitIfRunning():
+        return
     duree = minimum if maximum is None else random.uniform(minimum, maximum)
     time.sleep(max(0.04, duree * FACTEUR_VITESSE))
+    Bridge.awaitIfRunning()
 
 
 def attendre_condition(fn, timeout=3.0, intervalle=0.08):
     fin = time.time() + timeout
     while time.time() < fin:
+        if not Bridge.awaitIfRunning():
+            return None
         try:
             res = fn()
             if res:
@@ -385,7 +390,11 @@ def pause_longue(raison="Pause de régulation", minimum=None, maximum=None):
     duree = min(max(duree, 5), 295)
     minutes, secondes = divmod(int(duree), 60)
     log(f"{raison} : attente de {minutes} min {secondes:02d} s...")
-    time.sleep(duree)
+    fin = time.time() + duree
+    while time.time() < fin:
+        if not Bridge.awaitIfRunning():
+            return
+        time.sleep(min(0.5, max(0.05, fin - time.time())))
     log("Reprise du bot !")
 
 
@@ -2183,7 +2192,7 @@ def demarrer_bot(context=None, nombre_taches=0):
     blocages = 0
     ignorees = set()
 
-    while valides < nombre_taches or MODE_CONTINU:
+    while (valides < nombre_taches or MODE_CONTINU) and Bridge.awaitIfRunning():
         respecter_limite_globale()
         limite = "∞" if MODE_CONTINU else nombre_taches
         log(f"--- Tâches validées : {valides}/{limite} ---")
