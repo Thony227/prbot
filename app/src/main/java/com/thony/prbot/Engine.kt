@@ -112,6 +112,7 @@ private val RX_PICK_APP = rx("^(mes fichiers|my files|fichiers|files|documents|g
 private val RX_ONCE = rx("^(une seule fois|just once|seulement cette fois)$")
 private val RX_NOT_THUMB = rx("appareil photo|camera|cam[ée]ra|parcourir|browse|dossier|folder|retour|navigate up|fermer|close|rechercher|search")
 private val RX_EN_COURS_MSG = rx("(t[âa]che en cours|vous avez (d[ée]j[àa] )?une t[âa]che|terminez (d'abord )?(votre|la) t[âa]che|finish your current task|task in progress)")
+private val RX_CONFLIT_EN_COURS = rx("vous avez (d[ée]j[àa] )?une autre t[âa]che en cours|vous avez une t[âa]che en cours|terminez (d'abord )?(votre|la) t[âa]che")
 private val RX_FICHIER = rx("choisir un fichier|choose file|parcourir|aucun fichier|no file chosen")
 
 private class Runner(private val svc: BotService) {
@@ -1130,7 +1131,7 @@ private class Runner(private val svc: BotService) {
                 val pg = Page(s)
                 val all = Txt.norm(s.allText())
                 if (Tasks.placesVides(all, strict = true)) return "prise"
-                if (RX_EN_COURS_MSG.containsMatchIn(all) &&
+                if (RX_CONFLIT_EN_COURS.containsMatchIn(all) &&
                     pg.find(RX_VERIFIER) == null && pg.find(RX_SUIVANTE) == null
                 ) {
                     if (continueIfInProgress()) {
