@@ -69,9 +69,9 @@ data class Config(
     val startDelay: Int = 0,           // avant d'appuyer sur Commencer
     val linkWait: Int = 90,            // attente max du lien Instagram après Commencer
     val igLoadWait: Int = 180,         // attente max d'ouverture d'Instagram
-    val igSettle: Int = 3,             // pause une fois Instagram ouvert, avant d'agir
+    val igSettle: Int = 0,             // l'interface est attendue par observation, pas par temporisation fixe
     val actionMax: Int = 180,          // durée max d'une action Instagram (suivre)
-    val verifyDelay: Int = 4,          // pause au retour dans le navigateur, avant Vérifier
+    val verifyDelay: Int = 0,          // l'état de validation est attendu par observation
     val refreshWait: Int = 40,         // délai entre deux actualisations quand il n'y a pas de tâche
     val pageLoadWait: Int = 150,       // attente max du chargement de pr.social
     val maxPerHour: Int = 120,
@@ -104,9 +104,9 @@ object Cfg {
             startDelay = if (configVersion < 3) 0 else sp.getInt("startDelay", d.startDelay),
             linkWait = sp.getInt("linkWait", d.linkWait),
             igLoadWait = sp.getInt("igLoadWait", d.igLoadWait),
-            igSettle = sp.getInt("igSettle", d.igSettle),
+            igSettle = if (configVersion < 4) 0 else sp.getInt("igSettle", d.igSettle),
             actionMax = sp.getInt("actionMax", d.actionMax),
-            verifyDelay = sp.getInt("verifyDelay", d.verifyDelay),
+            verifyDelay = if (configVersion < 4) 0 else sp.getInt("verifyDelay", d.verifyDelay),
             refreshWait = sp.getInt("refreshWait", d.refreshWait),
             pageLoadWait = sp.getInt("pageLoadWait", d.pageLoadWait),
             maxPerHour = sp.getInt("maxPerHour", d.maxPerHour),
@@ -130,6 +130,9 @@ object Cfg {
         }
         if (configVersion < 3) {
             sp.edit().putInt("configVersion", 3).putInt("startDelay", 0).apply()
+        }
+        if (configVersion < 4) {
+            sp.edit().putInt("configVersion", 4).putInt("igSettle", 0).putInt("verifyDelay", 0).apply()
         }
     }
 

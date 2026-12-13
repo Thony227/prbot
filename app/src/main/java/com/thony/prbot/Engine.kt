@@ -897,7 +897,6 @@ private class Runner(private val svc: BotService) {
                 }
                 Bot.log("[7/9] Retour dans Chrome.", 0)
                 returnBrowser()
-                delay(cfg.verifyDelay * 100L)
                 val p2 = page()?.panelInfo()?.panel
                 if (p2 != null) {
                     panel = p2
@@ -1599,7 +1598,6 @@ private class Runner(private val svc: BotService) {
                 }
             }
             Bot.log("[5/9] Instagram est ouvert sur la cible.", 0)
-            delay((cfg.igSettle * 100 * cfg.speed).toLong())
             return null to (igNodes() ?: ns)
         }
         return "echec" to null

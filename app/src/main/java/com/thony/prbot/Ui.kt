@@ -553,9 +553,7 @@ fun SettingsScreen() {
         TermBox("attentes techniques", C.green) {
             SecRow("attente max du lien Instagram", cfg.linkWait, 30, 300) { v -> Cfg.update { it.copy(linkWait = v) } }
             SecRow("attente max d'ouverture d'Instagram", cfg.igLoadWait, 80, 450) { v -> Cfg.update { it.copy(igLoadWait = v) } }
-            SecRow("pause avant d'agir dans Instagram", cfg.igSettle, 0, 80) { v -> Cfg.update { it.copy(igSettle = v) } }
             SecRow("duree max d'une action (suivre)", cfg.actionMax, 80, 450) { v -> Cfg.update { it.copy(actionMax = v) } }
-            SecRow("pause au retour avant Verifier", cfg.verifyDelay, 0, 80) { v -> Cfg.update { it.copy(verifyDelay = v) } }
             SecRow("delai entre 2 actualisations", cfg.refreshWait, 20, 300) { v -> Cfg.update { it.copy(refreshWait = v) } }
             SecRow("attente max du chargement de pr.social", cfg.pageLoadWait, 50, 600) { v -> Cfg.update { it.copy(pageLoadWait = v) } }
             Spacer(Modifier.height(6.dp))
