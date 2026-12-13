@@ -22,8 +22,42 @@ object Bridge {
     @Volatile var web: WebView? = null
     @Volatile var pendingFile: File? = null
     private val main = Handler(Looper.getMainLooper())
+    @Volatile private var paused = false
+    @Volatile private var stopped = false
+    private val runMonitor = Object()
+
+    @JvmStatic fun isPaused(): Boolean = paused
+    @JvmStatic fun isStopped(): Boolean = stopped
+
+    @JvmStatic fun setPaused(value: Boolean) {
+        synchronized(runMonitor) {
+            if (!stopped) paused = value
+            if (!paused) runMonitor.notifyAll()
+        }
+    }
+
+    @JvmStatic fun setStopped(value: Boolean) {
+        synchronized(runMonitor) {
+            stopped = value
+            if (value) paused = false
+            runMonitor.notifyAll()
+        }
+    }
+
+    @JvmStatic fun awaitIfRunning(): Boolean {
+        synchronized(runMonitor) {
+            while (paused && !stopped) {
+                try { runMonitor.wait(500) } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return false
+                }
+            }
+            return !stopped
+        }
+    }
 
     @JvmStatic fun js(code: String): String {
+        if (!awaitIfRunning()) return ""
         val latch = CountDownLatch(1)
         val out = arrayOfNulls<String>(1)
         main.post {
@@ -36,6 +70,7 @@ object Bridge {
     }
 
     @JvmStatic fun dump(): String {
+        if (!awaitIfRunning()) return ""
         val svc = InstaAccessibility.instance ?: return ""
         val latch = CountDownLatch(1)
         val out = arrayOfNulls<String>(1)
@@ -45,6 +80,7 @@ object Bridge {
     }
 
     @JvmStatic fun tap(x: Int, y: Int, method: Int): Boolean {
+        if (!awaitIfRunning()) return false
         val svc = InstaAccessibility.instance ?: return false
         val strokes = ArrayList<GestureDescription.StrokeDescription>()
         if (method == 3) {
@@ -69,6 +105,7 @@ object Bridge {
     }
 
     @JvmStatic fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int): Boolean {
+        if (!awaitIfRunning()) return false
         val svc = InstaAccessibility.instance ?: return false
         val p = Path().apply {
             moveTo(x1.toFloat(), y1.toFloat()); lineTo(x2.toFloat(), y2.toFloat())
@@ -87,6 +124,7 @@ object Bridge {
     }
 
     @JvmStatic fun screenshot(): String {
+        if (!awaitIfRunning()) return ""
         val svc = InstaAccessibility.instance ?: return ""
         val latch = CountDownLatch(1)
         val out = arrayOfNulls<String>(1)
