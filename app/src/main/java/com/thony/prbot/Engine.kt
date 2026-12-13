@@ -90,6 +90,9 @@ private class Mission(val id: String?, val pseudo: String?, val enCours: Boolean
 
 private class Row(val id: String, val text: String, val node: N)
 
+/** Preuve (capture d'écran) liée à la tâche en cours. */
+private class ProofBox(var need: Boolean, var proof: Proof? = null, var attached: Boolean = false)
+
 private class PanelInfo(val root: Int, val panel: Panel, val snap: Snap) {
     fun hasButton(re: Regex): Boolean = snap.descendants(root).any {
         it.buttonLike && re.containsMatchIn(snap.subNorm(it.idx)) && snap.subNorm(it.idx).length <= 40
@@ -102,6 +105,12 @@ private val RX_SUIVANTE = rx("t[âa]che suivante")
 private val RX_CONTINUER = rx("^\\s*continuer\\s*$")
 private val RX_CONTINUER_LARGE = rx("\\b(continuer|continue|reprendre)\\b")
 private val RX_IG_HREF = Regex("(https?://)?(www\\.)?(l\\.)?instagram\\.com/[^\\s\"'<>)]*", RegexOption.IGNORE_CASE)
+private val RX_FILE_BTN = rx("choisir un fichier|choose file|parcourir|browse|ajouter (une |la )?(photo|capture|image|preuve)|joindre|importer|t[ée]l[ée]verser|upload|capture d.[ée]cran|screenshot|select (a )?(file|image|photo)")
+private val RX_PICK_CONFIRM = rx("^(ajouter|add|terminer|termin[ée]|ok|valider|done|ouvrir|open|s[ée]lectionner|select|choisir|choose)( \\(?\\d+\\)?)?$")
+private val RX_PICK_SOURCE = rx("^(images?|photos?|galerie|gallery|r[ée]cents?|recent|toutes les images|all images)$")
+private val RX_PICK_APP = rx("^(mes fichiers|my files|fichiers|files|documents|galerie|gallery|photos?)$")
+private val RX_ONCE = rx("^(une seule fois|just once|seulement cette fois)$")
+private val RX_NOT_THUMB = rx("appareil photo|camera|cam[ée]ra|parcourir|browse|dossier|folder|retour|navigate up|fermer|close|rechercher|search")
 private val RX_FICHIER = rx("choisir un fichier|choose file|parcourir|aucun fichier|no file chosen")
 
 private class Runner(private val svc: BotService) {
@@ -635,6 +644,7 @@ private class Runner(private val svc: BotService) {
             val acts = Tasks.construireActions(panel)
             Bot.log("[TEST] ${Tasks.decrire(panel)}", 1)
             Bot.log("[TEST] Actions prévues : " + (acts.joinToString(", ") { "${it.action} ${it.href.substringAfter("instagram.com")}" }.ifEmpty { "aucune" }), 1)
+            var testProof: Proof? = null
             acts.firstOrNull()?.let { a ->
                 status("[TEST] Ouverture d'Instagram")
                 val (err, ns) = igOpen(a)
@@ -653,18 +663,25 @@ private class Runner(private val svc: BotService) {
                         l = det.like(cur).first
                     }
                     Bot.log("[TEST] Instagram ouvert OK. Bouton Suivre : ${f ?: "non vu"} ; J'aime : ${l ?: "non vu"}", 1)
+                    if (panel.preuve) testProof = svc.captureProof()
                 }
                 delay(400)
                 returnBrowser()
                 delay(600)
+                if (panel.preuve) {
+                    val tp = testProof
+                    if (tp == null) Bot.log("[TEST] Preuve demandée : capture impossible (réactive le service d'accessibilité).", 2)
+                    else Bot.log("[TEST] Preuve demandée : capture ${tp.name} prise ; ajout dans pr.social : " + (if (attachProof(tp)) "OK" else "ÉCHEC"), if (tp != null) 1 else 2)
+                }
             }
             mission.id?.let { ignorees.add(it) }
             closePanel()
             return Res.SKIP
         }
 
-        if (panel.preuve) {
-            Bot.log("Tâche avec capture d'écran obligatoire : non gérée dans cette version, sautée.", 2)
+        val box = ProofBox(panel.preuve)
+        if (box.need && android.os.Build.VERSION.SDK_INT < 30) {
+            Bot.log("Tâche avec capture d'écran : il faut Android 11 ou plus, sautée.", 2)
             mission.id?.let { ignorees.add(it) }
             closePanel()
             return Res.SKIP
@@ -723,6 +740,7 @@ private class Runner(private val svc: BotService) {
             return Res.SKIP
         }
         if (lu is PanelInfo) panel = lu.panel
+        if (panel.preuve) box.need = true
         if (panel.placesVides) {
             Bot.log("Toutes les places sont déjà prises : tâche suivante.", 0)
             skipTaken(mission.id)
@@ -737,6 +755,7 @@ private class Runner(private val svc: BotService) {
         val done = HashSet<Pair<String, String>>()
 
         for (tour in 0 until 6) {
+            waitIfPaused()
             val actions = Tasks.construireActions(panel)
             if (actions.isEmpty()) {
                 Bot.log("Aucune action exploitable sur cette consigne.", 2)
@@ -745,11 +764,13 @@ private class Runner(private val svc: BotService) {
             val restantes = actions.filter { (it.href.lowercase() to it.action) !in done }
             if (restantes.isNotEmpty()) {
                 for (a in restantes) {
+                    waitIfPaused()
                     waitHourlyCap()
                     // Relecture avant chaque geste : consigne, place et limite bougent.
                     val fresh = page()?.panelInfo()?.panel
                     if (fresh != null) {
                         panel = fresh
+                        if (panel.preuve) box.need = true
                         if (panel.placesVides) {
                             Bot.log("Plus de place : tâche suivante.", 0)
                             skipTaken(mission.id)
@@ -791,6 +812,17 @@ private class Runner(private val svc: BotService) {
                         returnBrowser()
                         return echec()
                     }
+                    if (box.need) {
+                        delay(350)
+                        val pr = svc.captureProof()
+                        if (pr != null) {
+                            box.proof = pr
+                            box.attached = false
+                            Bot.log("Capture de preuve prise (${pr.name}).", 1)
+                        } else {
+                            Bot.log("Capture de preuve impossible : désactive puis réactive le service d'accessibilité (nouvelle autorisation de capture).", 2)
+                        }
+                    }
                     done.add(a.href.lowercase() to a.action)
                     journal.add("${a.action} ${a.href.substringAfter("instagram.com")}")
                     noteAction()
@@ -820,8 +852,12 @@ private class Runner(private val svc: BotService) {
                 continue
             }
 
+            if (box.need && box.proof == null) {
+                Bot.log("Preuve demandée mais aucune capture disponible : tâche abandonnée.", 2)
+                return echec()
+            }
             status("Vérification")
-            when (verify()) {
+            when (verify(box)) {
                 "ok" -> {
                     for (a in actions) Mem.memoriser(a.href)
                     echecsEnCours = 0
@@ -840,6 +876,166 @@ private class Runner(private val svc: BotService) {
             }
         }
         return echec()
+    }
+
+    // ----------------------------------------------------------------- preuve : joindre la capture
+
+    /** Touche le champ fichier du panneau pr.social puis choisit la capture dans le sélecteur Android. */
+    private suspend fun attachProof(proof: Proof): Boolean {
+        val b = browserPkg ?: return false
+        val nameN = Txt.norm(proof.name)
+        var node: N? = null
+        for (essai in 0 until 4) {
+            val pg = page() ?: return false
+            if (Txt.norm(pg.s.allText()).contains(nameN)) return true
+            val scope = pg.panelInfo()?.root
+            var best: N? = null
+            var bestLen = Int.MAX_VALUE
+            for (n in pg.s.nodes) {
+                if (!pg.isWeb(n) || !n.enabled) continue
+                if (scope != null && !pg.s.isInside(n.idx, scope)) continue
+                val st = pg.s.subNorm(n.idx)
+                if (st.isEmpty() || st.length > 70 || !RX_FILE_BTN.containsMatchIn(st)) continue
+                if (!(n.buttonLike || n.cls.contains("edittext") || n.cls.contains("view"))) continue
+                if (st.length < bestLen) {
+                    best = n
+                    bestLen = st.length
+                }
+            }
+            if (best != null) {
+                node = best
+                break
+            }
+            // Champ hors écran : on fait défiler un peu le panneau.
+            svc.swipe(svc.screenW / 2, (svc.screenH * 0.72).toInt(), svc.screenW / 2, (svc.screenH * 0.42).toInt(), 300)
+            delay(500)
+        }
+        if (node == null) {
+            Bot.log("Champ de capture introuvable dans le panneau.", 2)
+            page()?.let { Bot.log("  boutons vus : ${it.sample()}", 2) }
+            autoDump()
+            return false
+        }
+        Bot.log("Je touche le champ fichier : '${node.label.take(30)}'", 0)
+        svc.tap(node.cx, node.cy)
+        val ok = pickFile(proof, b)
+        if (!ok) {
+            repeat(2) {
+                val s = svc.snap()
+                if (s != null && s.pkg != b) {
+                    svc.back()
+                    delay(500)
+                }
+            }
+            ensureBrowser()
+        }
+        delay(400)
+        return ok
+    }
+
+    private suspend fun pickFile(proof: Proof, b: String): Boolean {
+        val nameN = Txt.norm(proof.name)
+        val t0 = now()
+        val end = t0 + 35000
+        var sawPicker = false
+        var taps = 0
+        var lastTap = 0L
+        var guide = 0
+        var vide = 0L
+        val sourcesVues = HashSet<String>()
+        while (now() < end) {
+            waitIfPaused()
+            delay(600)
+            val s = svc.snap() ?: continue
+            val pgx = Page(s)
+            val inPage = s.pkg == b && (pgx.panelInfo() != null || pgx.find(RX_VERIFIER) != null ||
+                pgx.find(RX_COMMENCER) != null || pgx.find(RX_SUIVANTE) != null || pgx.find(RX_CONTINUER) != null)
+            if (inPage) {
+                if (sawPicker || Txt.norm(s.allText()).contains(nameN)) return true
+                if (now() - t0 > 6000) {
+                    Bot.log("Le sélecteur de fichiers ne s'est pas ouvert.", 2)
+                    return false
+                }
+                continue
+            }
+            sawPicker = true
+            val ns = s.nodes
+            fun tapNode(n: N) {
+                taps++
+                lastTap = now()
+            }
+
+            // 1) fenêtre « Une seule fois / Toujours »
+            val once = ns.firstOrNull { it.buttonLike && RX_ONCE.containsMatchIn(it.label) }
+            if (once != null) {
+                svc.click(once)
+                continue
+            }
+            // 2) après une sélection : bouton de confirmation
+            if (taps > 0) {
+                val conf = ns.firstOrNull { it.buttonLike && it.enabled && RX_PICK_CONFIRM.containsMatchIn(it.label) }
+                if (conf != null) {
+                    Bot.log("Sélecteur : '${conf.label}'.", 0)
+                    svc.click(conf)
+                    delay(900)
+                    continue
+                }
+                if (now() - lastTap < 4500) continue
+                if (taps >= 3) break
+            }
+            // 3) le fichier lui-même (par son nom)
+            val byName = ns.firstOrNull { Txt.norm(if (it.text.isNotEmpty()) it.text else it.desc).contains(nameN) }
+                ?: ns.firstOrNull { (it.text + " " + it.desc).lowercase().contains("preuve_") && it.w > 40 }
+            if (byName != null) {
+                Bot.log("Sélecteur : fichier choisi par son nom.", 0)
+                svc.click(byName)
+                tapNode(byName)
+                continue
+            }
+            // 4) première vignette (la plus récente)
+            val minSide = (svc.screenW * 0.12).toInt()
+            val maxSide = (svc.screenW * 0.65).toInt()
+            val thumbs = ns.filter { n ->
+                n.enabled && n.w in minSide..maxSide && n.h in minSide..maxSide &&
+                    n.cy > svc.screenH * 0.14 && n.cy < svc.screenH * 0.97 &&
+                    (n.clickable || n.cls.contains("imageview")) &&
+                    n.w.toDouble() / n.h in 0.6..1.7 && !RX_NOT_THUMB.containsMatchIn(n.label)
+            }.sortedWith(compareBy({ it.cy / 40 }, { it.cx }))
+            val rowsF = ns.filter { n ->
+                n.clickable && n.enabled && n.w > svc.screenW * 0.6 && n.h in 80..360 && n.cy > svc.screenH * 0.14 &&
+                    rx("\\.(jpe?g|png)").containsMatchIn(s.subNorm(n.idx))
+            }.sortedBy { it.cy }
+            val pick = thumbs.firstOrNull() ?: rowsF.firstOrNull()
+            if (pick != null) {
+                Bot.log("Sélecteur : j'appuie sur la première image.", 0)
+                svc.click(pick)
+                tapNode(pick)
+                continue
+            }
+            // 5) liste d'applications ou de dossiers
+            if (guide < 4) {
+                val cible = ns.firstOrNull { n ->
+                    n.cy > svc.screenH * 0.1 && (RX_PICK_APP.containsMatchIn(n.label) || RX_PICK_SOURCE.containsMatchIn(n.label)) &&
+                        n.label !in sourcesVues
+                }
+                if (cible != null) {
+                    sourcesVues.add(cible.label)
+                    guide++
+                    Bot.log("Sélecteur : j'ouvre '${cible.label}'.", 0)
+                    svc.click(cible)
+                    delay(900)
+                    continue
+                }
+            }
+            if (vide == 0L) vide = now()
+            if (now() - vide > 9000) {
+                Bot.log("Sélecteur de fichiers non compris (${s.pkg}).", 2)
+                Bot.log("  éléments : " + det.buttonsSummary(ns, 12), 2)
+                autoDump()
+                return false
+            }
+        }
+        return false
     }
 
     private suspend fun skipTaken(id: String?) {
@@ -951,7 +1147,7 @@ private class Runner(private val svc: BotService) {
         return null
     }
 
-    private suspend fun verify(): String {
+    private suspend fun verify(box: ProofBox? = null): String {
         var clics = 0
         for (essai in 1..6) {
             val end = now() + if (essai == 1) 4500 else 2500
@@ -969,6 +1165,13 @@ private class Runner(private val svc: BotService) {
                     if (clics >= 3) {
                         Bot.log("Vérification refusée 3 fois par pr.social.", 2)
                         return "echec"
+                    }
+                    if (box != null && box.need && !box.attached) {
+                        box.attached = true
+                        val pr = box.proof
+                        if (pr == null) Bot.log("Preuve demandée mais aucune capture disponible.", 2)
+                        else if (attachProof(pr)) Bot.log("Capture d'écran jointe à la tâche.", 1)
+                        else Bot.log("Impossible de joindre la capture : je tente quand même Vérifier.", 2)
                     }
                     clics++
                     if (!clickBtn(RX_VERIFIER, "Vérifier")) continue
@@ -1044,6 +1247,7 @@ private class Runner(private val svc: BotService) {
         }
         val rows = rowsRaw.sortedBy { if (rx("\\b(continuer|en cours)\\b").containsMatchIn(it.text)) 0 else 1 }
         for (row in rows) {
+            waitIfPaused()
             if (row.id in ignorees) continue
             val enCours = rx("\\b(continuer|en cours)\\b").containsMatchIn(row.text)
             val type = Tasks.typeActif(row.text, cfg.types)
@@ -1323,6 +1527,15 @@ private class Runner(private val svc: BotService) {
 
     private suspend fun actLike(a: Act, ns0: List<N>): String {
         var ns = ns0
+        if (det.like(ns).first == null) {
+            // La publication met un moment à s'afficher : on attend que le cœur soit lisible.
+            val fin = now() + 7000
+            while (now() < fin) {
+                delay(250)
+                ns = igNodes() ?: break
+                if (det.like(ns).first != null) break
+            }
+        }
         val (etat0, node0) = det.like(ns)
         if (etat0 == "aime") return "deja"
         val avant = det.likeCounter(ns, node0)
@@ -1378,6 +1591,14 @@ private class Runner(private val svc: BotService) {
             return "echec"
         }
         var ns = ns0
+        if (det.commentField(ns) == null && det.commentBubble(ns) == null) {
+            val fin = now() + 7000
+            while (now() < fin) {
+                delay(250)
+                ns = igNodes() ?: break
+                if (det.commentField(ns) != null || det.commentBubble(ns) != null) break
+            }
+        }
         var field = det.commentField(ns)
         if (field == null) {
             val bubble = det.commentBubble(ns) ?: return "echec"

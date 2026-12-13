@@ -3,25 +3,33 @@ package com.thony.prbot
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.ClipData
+import android.content.ContentValues
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
+import android.view.Display
+import android.view.View
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -208,37 +216,160 @@ class BotService : AccessibilityService() {
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
+    // ------------------------------------------------------------------ capture d'écran (preuve)
+
+    /** Capture d'écran par le service d'accessibilité (Android 11+). null si indisponible. */
+    suspend fun screenshot(): Bitmap? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        return suspendCancellableCoroutine { cont ->
+            try {
+                takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                    override fun onSuccess(r: ScreenshotResult) {
+                        val bmp = try {
+                            Bitmap.wrapHardwareBuffer(r.hardwareBuffer, r.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        try {
+                            r.hardwareBuffer.close()
+                        } catch (_: Throwable) {
+                        }
+                        if (cont.isActive) cont.resume(bmp)
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        Bot.log("Capture d'écran refusée (code $errorCode).", 2)
+                        if (cont.isActive) cont.resume(null)
+                    }
+                })
+            } catch (e: Throwable) {
+                Bot.log("Capture d'écran impossible : ${e.message}", 2)
+                if (cont.isActive) cont.resume(null)
+            }
+        }
+    }
+
+    /** Prend une capture (pastille masquée) et l'enregistre dans Images/PRSocial. */
+    suspend fun captureProof(): Proof? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        Overlay.hideForShot(true)
+        kotlinx.coroutines.delay(150)
+        var shot: Bitmap? = null
+        try {
+            shot = screenshot()
+        } finally {
+            Overlay.hideForShot(false)
+        }
+        val bmp = shot ?: return null
+        return try {
+            saveProof(bmp)
+        } catch (e: Throwable) {
+            Bot.log("Enregistrement de la capture impossible : ${e.message}", 2)
+            null
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    private fun saveProof(bmp: Bitmap): Proof? {
+        val name = "preuve_${System.currentTimeMillis()}.jpg"
+        val v = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            if (Build.VERSION.SDK_INT >= 29) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/PRSocial")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: return null
+        contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) } ?: return null
+        if (Build.VERSION.SDK_INT >= 29) {
+            val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+            contentResolver.update(uri, done, null, null)
+        }
+        purgeProofs()
+        return Proof(uri, name)
+    }
+
+    /** Garde les 30 dernières captures de l'appli, supprime les plus anciennes. */
+    private fun purgeProofs() {
+        try {
+            val ids = ArrayList<Long>()
+            contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Images.Media._ID),
+                "${MediaStore.Images.Media.DISPLAY_NAME} LIKE ?",
+                arrayOf("preuve\_%.jpg"),
+                "${MediaStore.Images.Media.DATE_ADDED} DESC",
+            )?.use { c -> while (c.moveToNext()) ids.add(c.getLong(0)) }
+            for (id in ids.drop(30)) {
+                contentResolver.delete(
+                    android.content.ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id), null, null,
+                )
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     val screenW: Int get() = resources.displayMetrics.widthPixels
     val screenH: Int get() = resources.displayMetrics.heightPixels
 }
 
-/** Petite pastille flottante : touche = pause/reprise, appui long = arrêt. Garde aussi l'écran allumé. */
+/** Capture de preuve enregistrée dans la galerie. */
+class Proof(val uri: Uri, val name: String)
+
+/** Pastille flottante : état + bouton Pause/Reprise + bouton Stop. Garde aussi l'écran allumé. */
 object Overlay {
     private var wm: WindowManager? = null
-    private var tv: TextView? = null
+    private var root: LinearLayout? = null
     private var scope: CoroutineScope? = null
 
+    suspend fun hideForShot(hide: Boolean) {
+        withContext(Dispatchers.Main) { root?.alpha = if (hide) 0f else 1f }
+    }
+
+    private fun button(svc: BotService, label: String, color: Int, onTap: () -> Unit): TextView =
+        TextView(svc).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            gravity = Gravity.CENTER
+            minWidth = 110
+            setPadding(26, 18, 26, 18)
+            background = GradientDrawable().apply {
+                cornerRadius = 50f
+                setColor(color)
+            }
+            setOnClickListener { onTap() }
+        }
+
     fun attach(svc: BotService, ui: CoroutineScope) {
-        if (tv != null) return
+        if (root != null) return
         try {
             val w = svc.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            val v = TextView(svc).apply {
+            val status = TextView(svc).apply {
                 text = "PRBot"
-                setTextColor(Color.WHITE)
+                setTextColor(0xFF00FF9C.toInt())
+                typeface = android.graphics.Typeface.MONOSPACE
                 textSize = 12f
-                setPadding(30, 14, 30, 14)
+                setPadding(10, 0, 18, 0)
+            }
+            val pauseBtn = button(svc, "⏸", 0xFF8A6A00.toInt()) {
+                if (Bot.running.value) Engine.togglePause()
+            }
+            val stopBtn = button(svc, "■", 0xFFA01830.toInt()) { Engine.stop() }
+            val box = LinearLayout(svc).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(22, 12, 14, 12)
                 background = GradientDrawable().apply {
                     cornerRadius = 80f
-                    setColor(0xDD141A2B.toInt())
-                    setStroke(3, 0xFF22D3EE.toInt())
+                    setColor(0xEE03070A.toInt())
+                    setStroke(3, 0xFF00FF9C.toInt())
                 }
-                setOnClickListener {
-                    if (Bot.running.value) Engine.togglePause()
-                }
-                setOnLongClickListener {
-                    Engine.stop()
-                    true
-                }
+                addView(status)
+                addView(pauseBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = 10 })
+                addView(stopBtn)
             }
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -250,20 +381,22 @@ object Overlay {
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.END
-                x = 12
+                x = 10
                 y = 70
             }
-            w.addView(v, lp)
+            w.addView(box, lp)
             wm = w
-            tv = v
+            root = box
             scope = ui
             ui.launch {
                 combine(Bot.running, Bot.paused, Bot.stats, Cfg.state) { run, pau, st, cfg ->
                     Triple(Triple(run, pau, st), cfg.overlay, 0)
                 }.collect { (a, show, _) ->
                     val (run, pau, st) = a
-                    v.visibility = if (show && (run || pau)) android.view.View.VISIBLE else android.view.View.GONE
-                    v.text = (if (pau) "⏸ " else "● ") + "${st.ok} ✓  ${st.fail} ✗"
+                    box.visibility = if (show && (run || pau)) View.VISIBLE else View.GONE
+                    status.text = "${st.ok}✓ ${st.fail}✗"
+                    pauseBtn.text = if (pau) "▶" else "⏸"
+                    (pauseBtn.background as? GradientDrawable)?.setColor(if (pau) 0xFF0F7A3A.toInt() else 0xFF8A6A00.toInt())
                 }
             }
         } catch (e: Throwable) {
@@ -273,10 +406,10 @@ object Overlay {
 
     fun detach() {
         try {
-            tv?.let { wm?.removeView(it) }
+            root?.let { wm?.removeView(it) }
         } catch (_: Throwable) {
         }
-        tv = null
+        root = null
         wm = null
     }
 }
