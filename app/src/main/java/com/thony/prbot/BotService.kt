@@ -299,7 +299,7 @@ class BotService : AccessibilityService() {
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 arrayOf(MediaStore.Images.Media._ID),
                 "${MediaStore.Images.Media.DISPLAY_NAME} LIKE ?",
-                arrayOf("preuve\_%.jpg"),
+                arrayOf("preuve_%.jpg"),
                 "${MediaStore.Images.Media.DATE_ADDED} DESC",
             )?.use { c -> while (c.moveToNext()) ids.add(c.getLong(0)) }
             for (id in ids.drop(30)) {
