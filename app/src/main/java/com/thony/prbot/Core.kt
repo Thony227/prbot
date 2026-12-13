@@ -21,6 +21,7 @@ data class Stats(
     val fail: Int = 0,
     val skipped: Int = 0,
     val review: Int = 0,
+    val pending: Int = 0,
     val blocks: Int = 0,
     val hour: Int = 0,
     val startedAt: Long = 0L,
