@@ -41,6 +41,15 @@ class TasksTest {
     }
 
     @Test
+    fun parsesCompleteRequestedViewingDurations() {
+        assertEquals(15, Tasks.duree("Regardez la vidéo pendant 15 secondes"))
+        assertEquals(90, Tasks.duree("Regardez la vidéo pendant 1 minute 30 secondes"))
+        assertEquals(120, Tasks.duree("Regardez la vidéo pendant 2 minutes"))
+        assertEquals(15, Tasks.duree("Regardez la vidéo en entier"))
+        assertEquals(5, Tasks.duree("Regardez la vidéo"))
+    }
+
+    @Test
     fun parsesOnlyExplicitPlatformRestrictionDurations() {
         assertEquals(900, Tasks.delaiLimite("Limite atteinte : réessayez dans 15 minutes"))
         assertEquals(5400, Tasks.delaiLimite("Limite horaire : attente de 1 h 30"))
