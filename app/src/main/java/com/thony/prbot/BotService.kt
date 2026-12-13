@@ -255,8 +255,9 @@ class BotService : AccessibilityService() {
         awaitUnpaused()
         val b = Bundle()
         b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        n.info.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        return n.info.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)
+        val info = n.info ?: return false
+        info.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        return info.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)
     }
 
     suspend fun back(): Boolean {
