@@ -596,6 +596,8 @@ private class Runner(private val svc: BotService) {
             }
             when (res) {
                 Res.LOGIN -> {
+                    stat { it.copy(review = it.review + 1) }
+                    Bot.activity.value = BotActivity.ERROR
                     Bot.log("Instagram demande une connexion : connecte-toi puis relance.", 3)
                     return
                 }
