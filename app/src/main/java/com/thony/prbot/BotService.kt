@@ -128,7 +128,7 @@ class BotService : AccessibilityService() {
 
     /** Clique sur l'élément (ou son premier parent cliquable). */
     fun clickNode(n: N): Boolean {
-        var cur: AccessibilityNodeInfo? = n.info
+        var cur: AccessibilityNodeInfo? = n.info ?: return false
         var hops = 0
         while (cur != null && hops < 6) {
             if (cur.isClickable && cur.isEnabled) {
