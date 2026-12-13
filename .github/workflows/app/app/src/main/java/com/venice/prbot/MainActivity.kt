@@ -24,6 +24,7 @@ class MainActivity : android.app.Activity() {
     private var thread: Thread? = null
     private var pauseButton: Button? = null
     private var startButton: Button? = null
+    private var loadSiteButton: Button? = null
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -69,6 +70,8 @@ class MainActivity : android.app.Activity() {
         pauseButton?.isEnabled = false
         startButton?.isEnabled = false
         startButton?.setOnClickListener { startBot() }
+        loadSiteButton = findViewById(R.id.load_site)
+        loadSiteButton?.setOnClickListener { initialiserWebView() }
         pauseButton?.setOnClickListener {
             val next = !Bridge.isPaused()
             Bridge.setPaused(next)
@@ -78,9 +81,9 @@ class MainActivity : android.app.Activity() {
         findViewById<Button>(R.id.stop).setOnClickListener { stopBot() }
         findViewById<Button>(R.id.perm).setOnClickListener { openPerms() }
 
-        // Create WebView only after the main screen and controls are visible.
-        // A WebView/provider failure must not close the whole application.
-        window.decorView.post { initialiserWebView() }
+        // Do not create WebView during startup. It is loaded only after an explicit tap,
+        // so a device WebView-provider/native failure cannot prevent the main screen opening.
+        appendLog("Application prête. Appuie sur Charger PR.social pour ouvrir le navigateur.")
 
         if (Build.VERSION.SDK_INT >= 33) {
             try {
@@ -135,12 +138,14 @@ class MainActivity : android.app.Activity() {
                 }
             }
             startButton?.isEnabled = true
+            loadSiteButton?.isEnabled = false
             w.loadUrl("https://pr.social/tasks?net=instagram")
             journal(this, "5 loadUrl lance")
         } catch (t: Throwable) {
             Bridge.web = null
             web = null
             startButton?.isEnabled = false
+            loadSiteButton?.isEnabled = true
             appendLog("WebView indisponible : ${t.javaClass.simpleName}: ${t.message}")
             Log.e("PRBOT", "Initialisation WebView impossible", t)
             journal(this, "ERREUR WEBVIEW\n" + Log.getStackTraceString(t))
