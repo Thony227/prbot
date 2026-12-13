@@ -1755,17 +1755,19 @@ private class Runner(private val svc: BotService) {
         var field = det.commentField(ns)
         if (field == null) {
             val bubble = det.commentBubble(ns) ?: return "echec"
-            click(bubble)
-            delay(600)
-            ns = igNodes() ?: return "echec"
+            if (!click(bubble)) return "echec"
+            val opened = waitSnap(2500, 150) { snap ->
+                snap.pkg == ig && det.commentField(snap.nodes) != null
+            } ?: return "echec"
+            ns = opened.nodes
             field = det.commentField(ns) ?: return "echec"
         }
-        click(field)
-        delay(400)
+        if (!click(field)) return "echec"
         ns = igNodes() ?: return "echec"
         field = det.commentField(ns) ?: field
         var saisi = svc.setText(field, texte)
         if (!saisi) {
+            waitIfPaused()
             svc.copyToClipboard("commentaire", texte)
             saisi = field.info.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_PASTE)
         }
@@ -1773,8 +1775,10 @@ private class Runner(private val svc: BotService) {
             Bot.log("Saisie du commentaire impossible.", 2)
             return "echec"
         }
-        delay(500)
-        ns = igNodes() ?: return "echec"
+        val ready = waitSnap(2500, 150) { snap ->
+            snap.pkg == ig && det.publishButton(snap.nodes) != null
+        }
+        ns = ready?.nodes ?: igNodes() ?: return "echec"
         val publier = det.publishButton(ns)
         if (publier == null) {
             Bot.log("Bouton 'Publier' introuvable. Boutons vus : ${det.buttonsSummary(ns, 8)}", 2)
