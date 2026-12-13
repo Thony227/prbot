@@ -255,7 +255,7 @@ private class Runner(private val svc: BotService) {
         while (now() < end) {
             waitIfPaused()
             val revision = Bot.screenRevision.value
-            val s = svc.snap()
+            val s = svc.snapSmart()
             if (s != null && cond(s)) return s
             val left = (end - now()).coerceAtLeast(1L)
             withTimeoutOrNull(minOf(stepMs, left)) {
@@ -428,7 +428,7 @@ private class Runner(private val svc: BotService) {
     }
 
     private suspend fun page(): Page? {
-        val s = svc.snap() ?: return null
+        val s = svc.snapSmart() ?: return null
         if (s.pkg == ig || s.pkg == own) return null
         return Page(s)
     }
@@ -483,7 +483,7 @@ private class Runner(private val svc: BotService) {
             return false
         }
         // Pas encore de navigateur connu : on adopte l'écran actif s'il montre pr.social.
-        svc.snap()?.let {
+        svc.snapSmart()?.let {
             if (!isOwnOrSystem(it.pkg) && (cfg.browser.isEmpty() || it.pkg == cfg.browser) && looksLikePrSocial(it)) {
                 browserPkg = it.pkg
                 Bot.log("Navigateur détecté : ${it.pkg}", 1)
@@ -511,7 +511,7 @@ private class Runner(private val svc: BotService) {
         delay(300)
         // Si le lien s'est ouvert dans un onglet Chrome (au lieu de l'appli), on referme cet onglet.
         for (i in 0 until 3) {
-            val s = svc.snap() ?: break
+            val s = svc.snapSmart() ?: break
             if (s.pkg != browserPkg) break
             val url = s.nodes.firstOrNull { it.id.endsWith(":id/url_bar") }?.let { Txt.norm(it.text.ifEmpty { it.desc }) } ?: ""
             if (url.contains("instagram.com") && !url.contains("pr.social")) {
@@ -527,7 +527,7 @@ private class Runner(private val svc: BotService) {
         if (browserPkg != null && svc.activePkg() != browserPkg) {
             if (!ensureBrowser()) return
         }
-        val snap = svc.snap()
+        val snap = svc.snapSmart()
         val refresh = snap?.nodes?.firstOrNull { node ->
             node.pkg == browserPkg && node.enabled &&
                 (node.id.contains("refresh", true) || node.id.contains("reload", true) ||
@@ -1027,7 +1027,7 @@ private class Runner(private val svc: BotService) {
         val ok = pickFile(proof, b)
         if (!ok) {
             repeat(2) {
-                val s = svc.snap()
+                val s = svc.snapSmart()
                 if (s != null && s.pkg != b) {
                     svc.back()
                     delay(500)
@@ -1052,7 +1052,7 @@ private class Runner(private val svc: BotService) {
         while (now() < end) {
             waitIfPaused()
             delay(600)
-            val s = svc.snap() ?: continue
+            val s = svc.snapSmart() ?: continue
             val pgx = Page(s)
             val inPage = s.pkg == b && (pgx.panelInfo() != null || pgx.find(RX_VERIFIER) != null ||
                 pgx.find(RX_COMMENCER) != null || pgx.find(RX_SUIVANTE) != null || pgx.find(RX_CONTINUER) != null)
@@ -1235,7 +1235,7 @@ private class Runner(private val svc: BotService) {
         val end = now() + timeoutMs
         while (now() < end) {
             waitIfPaused()
-            val s = svc.snap()
+            val s = svc.snapSmart()
             if (s != null && s.pkg != ig && s.pkg != own) {
                 val pg = Page(s)
                 val pi = pg.panelInfo()
@@ -1542,7 +1542,7 @@ private class Runner(private val svc: BotService) {
     // ----------------------------------------------------------------- Instagram
 
     private suspend fun igNodes(): List<N>? {
-        val s = svc.snap() ?: return null
+        val s = svc.snapSmart() ?: return null
         return if (s.pkg == ig) s.nodes else null
     }
 
@@ -1605,7 +1605,7 @@ private class Runner(private val svc: BotService) {
         var essaiIg = 0
         while (now() < end) {
             waitIfPaused()
-            val s = svc.snap()
+            val s = svc.snapSmart()
             if (s == null) {
                 delay(150)
                 continue
