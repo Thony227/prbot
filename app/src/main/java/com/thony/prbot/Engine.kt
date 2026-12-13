@@ -1274,10 +1274,13 @@ private class Runner(private val svc: BotService) {
                 if (RX_CONFLIT_EN_COURS.containsMatchIn(all) &&
                     pg.find(RX_VERIFIER) == null && pg.find(RX_SUIVANTE) == null
                 ) {
-                    if (continueIfInProgress()) {
+                    if (continueIfInProgress() || now() - lastContinueTapAt < 5000L) {
                         delay(100)
                         continue
                     }
+                    // Le message de conflit n'est jamais traité comme un panneau de mission.
+                    delay(100)
+                    continue
                 }
 
                 val pi = pg.panelInfo()
@@ -1305,11 +1308,13 @@ private class Runner(private val svc: BotService) {
                 if (RX_CONFLIT_EN_COURS.containsMatchIn(all) &&
                     pg.find(RX_VERIFIER) == null && pg.find(RX_SUIVANTE) == null
                 ) {
-                    if (continueIfInProgress()) {
+                    if (continueIfInProgress() || now() - lastContinueTapAt < 5000L) {
                         dernier = null
                         delay(100)
                         continue
                     }
+                    delay(100)
+                    continue
                 }
 
                 val pi = pg.panelInfo()
