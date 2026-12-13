@@ -127,6 +127,7 @@ private class Runner(private val svc: BotService) {
     private val hourStamps = ArrayDeque<Long>()
     private var echecsEnCours = 0
     private var bannerIgnoreUntil = 0L
+    private var lastContinueTapAt = 0L
     private var lastDebug = 0L
     private var lastAutoDump = 0L
 
@@ -335,7 +336,7 @@ private class Runner(private val svc: BotService) {
                 val pseudo = Regex("@([A-Za-z0-9._]+)").find(texte)?.groupValues?.get(1)
                 val tapNode = all.firstOrNull {
                     it.clickable && s.subNorm(it.idx).length < 120 &&
-                        rx("instagram|lien|link|profil|publication|reel|ouvrir|www\\.instagram").containsMatchIn(s.subNorm(it.idx)) &&
+                        rx("instagram\\.com/|lien instagram|link instagram").containsMatchIn(s.subNorm(it.idx)) &&
                         !rx("commencer|v[ée]rifier|continuer|fermer|annuler|suivante").containsMatchIn(s.subNorm(it.idx))
                 }
                 if (tapNode != null) {
@@ -1035,6 +1036,7 @@ private class Runner(private val svc: BotService) {
         if (pg.find(RX_VERIFIER) != null || pg.find(RX_SUIVANTE) != null) return false
         val full = Txt.norm(pg.s.allText())
         if (!RX_EN_COURS_MSG.containsMatchIn(full)) return false
+        if (now() - lastContinueTapAt < 2500) return false
 
         // Choisir le bouton Continuer appartenant à la bannière « Tâche en cours ».
         val candidats = pg.s.nodes.filter { n ->
@@ -1047,6 +1049,7 @@ private class Runner(private val svc: BotService) {
             return false
         }
         Bot.log("Message « tâche en cours » détecté : je touche Continuer.", 1)
+        lastContinueTapAt = now()
         if (!click(b)) return false
         waitSnap(3500, 100) { s ->
             val p = Page(s)
