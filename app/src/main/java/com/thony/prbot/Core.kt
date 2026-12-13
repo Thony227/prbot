@@ -55,7 +55,7 @@ data class Config(
     val refreshWait: Int = 40,         // délai entre deux actualisations quand il n'y a pas de tâche
     val pageLoadWait: Int = 150,       // attente max du chargement de pr.social
     val maxPerHour: Int = 120,
-    val pauseEvery: Int = 50,
+    val pauseEvery: Int = 10,
     val longPauseMin: Int = 15,
     val longPauseMax: Int = 30,
     val types: Set<String> = Tasks.ALL_TYPES.toSet(),
@@ -89,7 +89,7 @@ object Cfg {
             refreshWait = sp.getInt("refreshWait", d.refreshWait),
             pageLoadWait = sp.getInt("pageLoadWait", d.pageLoadWait),
             maxPerHour = sp.getInt("maxPerHour", d.maxPerHour),
-            pauseEvery = sp.getInt("pauseEvery", d.pauseEvery).coerceAtLeast(50),
+            pauseEvery = sp.getInt("pauseEvery", d.pauseEvery),
             longPauseMin = sp.getInt("longPauseMin", d.longPauseMin),
             longPauseMax = sp.getInt("longPauseMax", d.longPauseMax),
             types = sp.getStringSet("types", d.types)?.toSet() ?: d.types,

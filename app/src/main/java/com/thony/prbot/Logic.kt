@@ -115,23 +115,9 @@ object Tasks {
     /** Type de la tâche d'après son texte, ou null si non supporté. */
     fun type(texte: String?): String? {
         if (texte.isNullOrBlank()) return null
-        var t = Txt.norm(texte).take(240)
+        var t = Txt.norm(texte).take(120)
         t = RX_PSEUDO.replace(t, " ")
         if (RX_AUTRES_RESEAUX.containsMatchIn(t)) return null
-
-        // Le titre de la carte/panneau est prioritaire sur les mots présents dans les consignes.
-        // Exemple : « Abonnement sur Instagram » ne doit pas devenir « comment »
-        // parce qu'un texte secondaire contient le mot commentaire.
-        val titre = t.substringBefore(" · ").substringBefore(" | ").take(100).trim()
-        when {
-            rx("^j'aime\\s+sur\\s+instagram\\b").containsMatchIn(titre) -> return "like"
-            rx("^(commentaire|commenter|comment)\\s+sur\\s+instagram\\b").containsMatchIn(titre) -> return "comment"
-            rx("^abonnement\\s+sur\\s+instagram\\b").containsMatchIn(titre) -> return "follow"
-            rx("^(enregistrer|sauvegarder)\\s+sur\\s+instagram\\b").containsMatchIn(titre) -> return "save"
-            rx("^(story|stories)\\s+sur\\s+instagram\\b").containsMatchIn(titre) -> return "story"
-            rx("^(repost|republication)\\s+sur\\s+instagram\\b").containsMatchIn(titre) -> return "repost"
-        }
-
         if (RX_COMMENT.containsMatchIn(t)) return "comment"
         if (RX_REPOST.containsMatchIn(t)) return "repost"
         if (RX_SAVE.containsMatchIn(t)) return "save"
@@ -278,9 +264,7 @@ object Tasks {
     fun estValide(p: Panel?): Boolean {
         if (p == null) return true
         if (p.placesVides) return false
-        // PR.social n'affiche le lien Instagram qu'après le clic sur « Commencer ».
-        // Le type suffit donc pour sélectionner le panneau; le lien sera exigé ensuite.
-        return p.type != null
+        return p.type != null && p.liens.isNotEmpty()
     }
 
     fun construireActions(p: Panel?): List<Act> {

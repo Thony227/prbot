@@ -529,7 +529,7 @@ fun SettingsScreen() {
 
         TermBox("vitesse", C.cyan) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("SAFE" to 62, "NORMAL" to 100, "TURBO" to 300).forEach { (label, pct) ->
+                listOf("SAFE" to 62, "NORMAL" to 100, "TURBO" to 182).forEach { (label, pct) ->
                     val sel = cfg.speedPct == pct
                     Box(
                         Modifier.weight(1f).clip(sharp)
@@ -568,7 +568,7 @@ fun SettingsScreen() {
 
         TermBox("limites", C.amber) {
             SliderRow("max actions / heure", cfg.maxPerHour, 20, 220) { v -> Cfg.update { it.copy(maxPerHour = v) } }
-            SliderRow("pause longue toutes les N taches", cfg.pauseEvery, 50, 100) { v -> Cfg.update { it.copy(pauseEvery = v) } }
+            SliderRow("pause longue toutes les N taches", cfg.pauseEvery, 3, 40) { v -> Cfg.update { it.copy(pauseEvery = v) } }
             SliderRow("pause longue min (s)", cfg.longPauseMin, 5, 120) { v ->
                 Cfg.update { it.copy(longPauseMin = v, longPauseMax = maxOf(it.longPauseMax, v + 1)) }
             }
