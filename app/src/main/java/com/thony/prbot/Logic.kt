@@ -115,9 +115,23 @@ object Tasks {
     /** Type de la tâche d'après son texte, ou null si non supporté. */
     fun type(texte: String?): String? {
         if (texte.isNullOrBlank()) return null
-        var t = Txt.norm(texte).take(120)
+        var t = Txt.norm(texte).take(240)
         t = RX_PSEUDO.replace(t, " ")
         if (RX_AUTRES_RESEAUX.containsMatchIn(t)) return null
+
+        // Le titre de la mission prime sur les mots secondaires des consignes.
+        // Une carte « Abonnement sur Instagram » ne doit pas être classée « comment »
+        // parce qu'un autre texte visible contient le mot commentaire.
+        val titre = t.substringBefore(" · ").substringBefore(" | ").take(100).trim()
+        when {
+            rx("^j'aime\\s+sur\\s+instagram\\b").containsMatchIn(titre) -> return "like"
+            rx("^(commentaire|commenter|comment)\\s+sur\\s+instagram\\b").containsMatchIn(titre) -> return "comment"
+            rx("^abonnement\\s+sur\\s+instagram\\b").containsMatchIn(titre) -> return "follow"
+            rx("^(enregistrer|sauvegarder)\\s+sur\\s+instagram\\b").containsMatchIn(titre) -> return "save"
+            rx("^(story|stories)\\s+sur\\s+instagram\\b").containsMatchIn(titre) -> return "story"
+            rx("^(repost|republication)\\s+sur\\s+instagram\\b").containsMatchIn(titre) -> return "repost"
+        }
+
         if (RX_COMMENT.containsMatchIn(t)) return "comment"
         if (RX_REPOST.containsMatchIn(t)) return "repost"
         if (RX_SAVE.containsMatchIn(t)) return "save"
