@@ -102,7 +102,7 @@ private class PanelInfo(val root: Int, val panel: Panel, val snap: Snap) {
 private val RX_COMMENCER = rx("\\b(commencer|d[ée]marrer|prendre (la|cette) t[âa]che)\\b")
 private val RX_VERIFIER = rx("\\bv[ée]rifier\\b")
 private val RX_SUIVANTE = rx("t[âa]che suivante")
-private val RX_CONTINUER = rx("^\\s*continuer\\s*$")
+private val RX_CONTINUER = rx("^\\s*(continuer|reprendre|continue|resume)\\b.{0,25}$")
 private val RX_CONTINUER_LARGE = rx("\\b(continuer|continue|reprendre)\\b")
 private val RX_IG_HREF = Regex("(https?://)?(www\\.)?(l\\.)?instagram\\.com/[^\\s\"'<>)]*", RegexOption.IGNORE_CASE)
 private val RX_FILE_BTN = rx("choisir un fichier|choose file|parcourir|browse|ajouter (une |la )?(photo|capture|image|preuve)|joindre|importer|t[ée]l[ée]verser|upload|capture d.[ée]cran|screenshot|select (a )?(file|image|photo)")
@@ -112,6 +112,7 @@ private val RX_PICK_APP = rx("^(mes fichiers|my files|fichiers|files|documents|g
 private val RX_ONCE = rx("^(une seule fois|just once|seulement cette fois)$")
 private val RX_NOT_THUMB = rx("appareil photo|camera|cam[ée]ra|parcourir|browse|dossier|folder|retour|navigate up|fermer|close|rechercher|search")
 private val RX_EN_COURS_MSG = rx("(t[âa]che en cours|vous avez (d[ée]j[àa] )?une t[âa]che|terminez (d'abord )?(votre|la) t[âa]che|finish your current task|task in progress)")
+private val RX_ENVOYEE = rx("envoy[ée]e? pour v[ée]rification|envoy[ée]e? .{0,12}v[ée]rification|sent for (verification|review)|t[âa]che (envoy[ée]e|termin[ée]e|valid[ée]e)")
 private val RX_FICHIER = rx("choisir un fichier|choose file|parcourir|aucun fichier|no file chosen")
 
 private class Runner(private val svc: BotService) {
@@ -301,7 +302,7 @@ private class Runner(private val svc: BotService) {
             // leur centre (comme pour les boutons web) au lieu d'exiger clickable=true.
             val cands = s.nodes.filter { it.enabled && isWeb(it) && it.w > 20 && it.h > 10 }
                 .map { it to s.subNorm(it.idx) }
-                .filter { (_, st) -> st.length in 12..260 && Tasks.type(st) != null && rx("places?\\s*:|\\$\\s*\\d").containsMatchIn(st) }
+                .filter { (_, st) -> st.length in 12..260 && st.contains("instagram") && Tasks.type(st) != null && rx("places?\\s*:|\\$\\s*\\d").containsMatchIn(st) }
             val ids = cands.map { it.first.idx }.toSet()
             return cands.filter { (n, _) -> s.descendants(n.idx).none { it.idx in ids } }
                 .map { (n, st) -> Row(st.take(90), st, n) }
@@ -688,12 +689,47 @@ private class Runner(private val svc: BotService) {
         if (pg.find(RX_SUIVANTE) != null || pg.find(RX_VERIFIER) != null || pg.find(RX_COMMENCER) != null) return true
         if (now() > bannerIgnoreUntil && pg.find(RX_CONTINUER) != null) return true
         for (r in pg.rows()) {
-            if (r.id in ignorees) continue
+            if (r.id in ignorees || !rowAccessible(r)) continue
             val t = Tasks.typeActif(r.text, cfg.types) ?: continue
             if (typeBloque(t)) continue
+            if (t == "follow" && dejaFaitRow(r)) continue
             return true
         }
         return false
+    }
+
+    /** Ligne touchable : ni sous la barre du bas (Accueil / Mes tâches…), ni sous la barre d'adresse. */
+    private fun rowAccessible(r: Row): Boolean = r.node.cy > svc.screenH * 0.14 && r.node.cy < svc.screenH * 0.86
+
+    private fun dejaFaitRow(r: Row): Boolean {
+        val pseudo = Regex("@[A-Za-z0-9._]+").find(r.text)?.value ?: return false
+        if (rx("\\b(continuer|en cours)\\b").containsMatchIn(r.text)) return false
+        return Mem.dejaFait("https://www.instagram.com/${pseudo.removePrefix("@")}/")
+    }
+
+    private fun urlOf(s: Snap): String? =
+        s.nodes.firstOrNull { it.id.endsWith(":id/url_bar") }?.let { Txt.norm(it.text.ifEmpty { it.desc }) }
+
+    /**
+     * Reste sur la liste des tâches Instagram, dans l'onglet déjà ouvert. Si le navigateur est sur une autre page
+     * (Mes tâches, portefeuille…), on remet l'adresse de la liste dans la barre d'adresse du MÊME onglet.
+     */
+    private suspend fun ensureTasksPage(): Boolean {
+        val s = svc.snap() ?: return true
+        if (s.pkg != browserPkg) return true
+        val url = urlOf(s) ?: return true
+        if (url.contains("pr.social/tasks")) return true
+        Bot.log("Page « $url » au lieu de la liste des tâches Instagram : retour dans le même onglet.", 2)
+        val bar = s.nodes.firstOrNull { it.id.endsWith(":id/url_bar") } ?: return false
+        svc.tap(bar.cx, bar.cy)
+        delay(500)
+        val bar2 = svc.snap()?.nodes?.firstOrNull { it.id.endsWith(":id/url_bar") } ?: bar
+        svc.setText(bar2, cfg.siteUrl)
+        delay(250)
+        svc.imeEnter(bar2)
+        val ok = waitSnap(9000, 250) { urlOf(it)?.contains("pr.social/tasks") == true } != null
+        if (!ok) Bot.log("Je n'ai pas pu revenir à la liste des tâches (barre d'adresse illisible).", 2)
+        return ok
     }
 
     private suspend fun refreshUntilTask(round: Int) {
@@ -704,6 +740,7 @@ private class Runner(private val svc: BotService) {
             n++
             status("Attente de tâches (#$n)")
             if (!ensureBrowser()) return
+            ensureTasksPage()
 
             // 1) Laisser la page finir de charger (sans la recharger) : pr.social peut être lent.
             val loaded = waitSnap(cfg.pageLoadWait * 100L, 250) { Page(it).webCount() >= 4 }
@@ -757,6 +794,7 @@ private class Runner(private val svc: BotService) {
 
     private suspend fun processOne(): Res {
         if (!ensureBrowser()) return Res.FAIL
+        ensureTasksPage()
         if (!cfg.testMode) {
             val reprise = resumePending()
             if (reprise != null) return reprise
@@ -1228,16 +1266,34 @@ private class Runner(private val svc: BotService) {
             }
         }
 
-        var banner = pg.find(RX_CONTINUER, 30)
-            ?: pg.find(RX_CONTINUER_LARGE, 30)
+        var banner = pg.find(RX_CONTINUER, 30) ?: pg.find(RX_CONTINUER_LARGE, 30)
         if (banner == null && !conflict) return false
         if (banner == null) {
-            // Après la fermeture, pas de bannière visible : on actualise puis on cherche Continuer.
+            // Après la fermeture : on actualise (même onglet) puis on cherche Continuer jusqu'à ce qu'il apparaisse.
             reloadSameTab()
-            delay(2500)
-            waitSnap(8000, 250) { Page(it).webCount() >= 4 }
-            pg = page() ?: return false
-            banner = pg.find(RX_CONTINUER, 30) ?: pg.find(RX_CONTINUER_LARGE, 30) ?: return false
+            delay(1500)
+            val fin = now() + 14_000
+            var montee = false
+            while (now() < fin && banner == null) {
+                waitIfPaused()
+                val p2 = page()
+                if (p2 != null) {
+                    pg = p2
+                    banner = p2.find(RX_CONTINUER, 30) ?: p2.find(RX_CONTINUER_LARGE, 30)
+                    if (banner == null && !montee && p2.webCount() >= 4) {
+                        // La bannière est en haut de la liste : on remonte une fois.
+                        montee = true
+                        scrollList(up = true)
+                        continue
+                    }
+                }
+                if (banner == null) delay(350)
+            }
+            if (banner == null) {
+                Bot.log("Bouton Continuer introuvable. Boutons vus : ${pg.sample(30)}", 2)
+                autoDump()
+                return false
+            }
         }
         val card = pg.bannerCard(banner)
         if (card.isNotEmpty() && !rx("t[âa]che en cours|continue|reprendre").containsMatchIn(card)) {
@@ -1358,9 +1414,10 @@ private class Runner(private val svc: BotService) {
         for (essai in 0 until 4) {
             val pg = page() ?: return null
             if (pg.find(RX_SUIVANTE) != null) {
+                // « Tâche suivante » restant à l'écran : on l'enchaîne, SANS compter de validation
+                // (seule la confirmation lue après Vérifier compte).
                 val r = clickNext()
-                if (r == "ok") stat { it.copy(ok = it.ok + 1) }
-                return if (r == "prise") Res.SKIP else Res.OK
+                return if (r == "prise") Res.SKIP else Res.REVIEW
             }
             // Fiche déjà démarrée (Vérifier visible) : on ne vérifie PAS tout de suite,
             // le déroulé normal rouvre le lien, fait l'action dans Instagram puis touche Vérifier.
@@ -1434,6 +1491,10 @@ private class Runner(private val svc: BotService) {
                     while (now() < fin) {
                         val pg = page()
                         apres = pg?.let { stateOf(it) }
+                        if (pg != null && RX_ENVOYEE.containsMatchIn(Txt.norm(pg.s.allText()))) {
+                            Bot.log("PR.SOCIAL confirme : « envoyée pour vérification ».", 1)
+                            return "ok"
+                        }
                         if (apres == "suivante" || apres == "etape") break
                         if (pg != null && pg.panelInfo() == null && pg.find(RX_VERIFIER) == null) break
                         delay(200)
@@ -1442,6 +1503,13 @@ private class Runner(private val svc: BotService) {
                     if (apres == "etape") return "suite"
                     val pg = page()
                     if (pg != null && pg.panelInfo() == null && pg.find(RX_VERIFIER) == null) {
+                        // Le message de confirmation peut arriver une ou deux secondes après la fermeture de la fiche.
+                        val conf = waitSnap(3500, 150) { Page(it).find(RX_SUIVANTE) != null || RX_ENVOYEE.containsMatchIn(Txt.norm(it.allText())) }
+                        if (conf != null) {
+                            Bot.log("PR.SOCIAL confirme la tâche.", 1)
+                            if (Page(conf).find(RX_SUIVANTE) != null) clickSuivante()
+                            return "ok"
+                        }
                         Bot.log("Panneau fermé après Vérifier, sans confirmation de PR.SOCIAL : à vérifier (non comptée).", 2)
                         return "incertain"
                     }
@@ -1500,6 +1568,7 @@ private class Runner(private val svc: BotService) {
         for (row in rows) {
             waitIfPaused()
             if (row.id in ignorees) continue
+            if (!rowAccessible(row)) continue
             val enCours = rx("\\b(continuer|en cours)\\b").containsMatchIn(row.text)
             val type = Tasks.typeActif(row.text, cfg.types)
             if (type == null) {

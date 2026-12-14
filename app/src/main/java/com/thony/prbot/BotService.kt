@@ -188,6 +188,16 @@ class BotService : AccessibilityService() {
         return n.info.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)
     }
 
+    /** Touche « Entrée » du clavier dans un champ (Android 11+). */
+    fun imeEnter(n: N): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return false
+        return try {
+            n.info.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun back(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
 
     fun launchPackage(pkg: String): Boolean {

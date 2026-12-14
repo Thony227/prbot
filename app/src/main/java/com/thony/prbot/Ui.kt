@@ -5,6 +5,15 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -97,7 +106,8 @@ object C {
 }
 
 private val Mono = FontFamily.Monospace
-private val sharp = RoundedCornerShape(3.dp)
+private val sharp = RoundedCornerShape(16.dp)
+private val pill = RoundedCornerShape(50)
 
 @Composable
 fun PrBotTheme(content: @Composable () -> Unit) {
@@ -112,7 +122,7 @@ fun PrBotTheme(content: @Composable () -> Unit) {
             onPrimary = Color.Black,
         ),
     ) {
-        ProvideTextStyle(TextStyle(fontFamily = Mono, color = C.text)) {
+        ProvideTextStyle(TextStyle(fontFamily = FontFamily.SansSerif, color = C.text)) {
             content()
         }
     }
@@ -124,25 +134,26 @@ fun AppRoot() {
     Scaffold(
         containerColor = C.bg,
         bottomBar = {
-            Column(Modifier.background(C.surface)) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(C.line))
-                Row(Modifier.fillMaxWidth()) {
-                    listOf("~/home" to Ico.HOME, "logs" to Ico.LOG, "config" to Ico.CONFIG, "tools" to Ico.TOOLS).forEachIndexed { i, (label, ico) ->
-                        val sel = tab == i
-                        Column(
-                            Modifier.weight(1f).clickable { tab = i }.padding(vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            GIcon(ico, if (sel) C.green else C.dim, 20.dp)
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                label,
-                                color = if (sel) C.green else C.dim,
-                                fontSize = 13.sp,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Box(Modifier.width(26.dp).height(2.dp).background(if (sel) C.green else Color.Transparent))
+            Row(
+                Modifier.fillMaxWidth().background(C.bg).padding(horizontal = 14.dp, vertical = 10.dp)
+                    .clip(RoundedCornerShape(26.dp)).background(C.surface2)
+                    .border(1.dp, C.line.copy(alpha = 0.6f), RoundedCornerShape(26.dp)).padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("Accueil" to Ico.HOME, "Journal" to Ico.LOG, "Réglages" to Ico.CONFIG, "Outils" to Ico.TOOLS).forEachIndexed { i, (label, ico) ->
+                    val sel = tab == i
+                    val bgc by animateColorAsState(if (sel) C.green.copy(alpha = 0.18f) else Color.Transparent, tween(260), label = "navbg")
+                    val fg by animateColorAsState(if (sel) C.green else C.dim, tween(260), label = "navfg")
+                    Row(
+                        Modifier.weight(if (sel) 1.6f else 1f).clip(pill).background(bgc)
+                            .clickable { tab = i }.padding(vertical = 11.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        GIcon(ico, fg, 20.dp)
+                        if (sel) {
+                            Spacer(Modifier.width(7.dp))
+                            Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -150,12 +161,13 @@ fun AppRoot() {
         },
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad).background(C.bg)) {
-            Scanlines()
-            when (tab) {
-                0 -> HomeScreen()
-                1 -> JournalScreen()
-                2 -> SettingsScreen()
-                else -> ToolsScreen()
+            Crossfade(targetState = tab, animationSpec = tween(220), label = "tab") { t ->
+                when (t) {
+                    0 -> HomeScreen()
+                    1 -> JournalScreen()
+                    2 -> SettingsScreen()
+                    else -> ToolsScreen()
+                }
             }
         }
     }
@@ -168,7 +180,7 @@ fun Scanlines() {
         val step = 4.dp.toPx()
         var y = 0f
         while (y < size.height) {
-            drawLine(Color(0x08E5243B), Offset(0f, y), Offset(size.width, y), 1f)
+            // (effet CRT retiré pour un rendu plus moderne)
             y += step
         }
     }
@@ -267,11 +279,16 @@ fun Emblem(size: androidx.compose.ui.unit.Dp = 36.dp, spin: Boolean = false) {
 
 @Composable
 fun TermBox(title: String, accent: Color = C.green, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Column(modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-        Text("┌─[ ${title.uppercase()} ]", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    Column(modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)) {
+            Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(accent))
+            Spacer(Modifier.width(7.dp))
+            Text(title.uppercase(), color = C.dim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+        }
         Column(
-            Modifier.fillMaxWidth().clip(sharp).background(C.surface)
-                .border(1.dp, accent.copy(alpha = 0.45f), sharp).padding(12.dp),
+            Modifier.fillMaxWidth().clip(sharp)
+                .background(Brush.verticalGradient(listOf(C.surface2, C.surface)))
+                .border(1.dp, accent.copy(alpha = 0.22f), sharp).padding(14.dp),
         ) { content() }
     }
 }
@@ -279,34 +296,44 @@ fun TermBox(title: String, accent: Color = C.green, modifier: Modifier = Modifie
 @Composable
 fun TermButton(label: String, color: Color = C.green, enabled: Boolean = true, icon: Ico? = null, onClick: () -> Unit) {
     val c = if (enabled) color else C.dim
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val sc by animateFloatAsState(if (pressed) 0.94f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "btn")
     Row(
-        Modifier.clip(sharp).background(c.copy(alpha = 0.10f)).border(1.dp, c.copy(alpha = 0.8f), sharp)
-            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
+        Modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(pill)
+            .background(Brush.horizontalGradient(listOf(c.copy(alpha = 0.26f), c.copy(alpha = 0.10f))))
+            .border(1.dp, c.copy(alpha = 0.55f), pill)
+            .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
             GIcon(icon, c, 16.dp)
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(7.dp))
         }
-        Text(label, color = c, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = c, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
 fun Tag(text: String, color: Color) {
-    Box(Modifier.clip(sharp).border(1.dp, color.copy(alpha = 0.7f), sharp).padding(horizontal = 8.dp, vertical = 3.dp)) {
+    Box(Modifier.clip(pill).background(color.copy(alpha = 0.12f)).border(1.dp, color.copy(alpha = 0.5f), pill).padding(horizontal = 10.dp, vertical = 4.dp)) {
         Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
 fun Metric(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    // Les nombres entiers défilent en douceur quand ils changent.
+    val n = value.toIntOrNull()
+    val shown = if (n != null) animateIntAsState(n, tween(450), label = "metric").value.toString() else value
     Column(
-        modifier.clip(sharp).background(C.surface).border(1.dp, color.copy(alpha = 0.4f), sharp).padding(10.dp),
+        modifier.clip(sharp).background(Brush.verticalGradient(listOf(C.surface2, C.surface)))
+            .border(1.dp, color.copy(alpha = 0.30f), sharp).padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Text(label, color = C.dim, fontSize = 10.sp)
-        Spacer(Modifier.height(2.dp))
-        Text(value, color = color, fontSize = 22.sp, fontWeight = FontWeight.Black)
+        Text(label, color = C.dim, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, maxLines = 1)
+        Spacer(Modifier.height(3.dp))
+        Text(shown, color = color, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -447,7 +474,7 @@ fun HomeScreen() {
                     Row(Modifier.padding(vertical = 1.dp)) {
                         Text(timeFmt.format(Date(l.t)), color = C.dim, fontSize = 10.sp)
                         Spacer(Modifier.width(6.dp))
-                        Text(l.msg, color = lvlColor(l.level), fontSize = 11.sp, lineHeight = 14.sp)
+                        Text(l.msg, color = lvlColor(l.level), fontSize = 11.sp, lineHeight = 14.sp, fontFamily = Mono)
                     }
                 }
             }
@@ -499,74 +526,76 @@ fun SetupCard(ctx: Context) {
 @Composable
 fun PowerButton(running: Boolean, paused: Boolean, serviceOn: Boolean, onClick: () -> Unit) {
     val inf = rememberInfiniteTransition(label = "pw")
-    val angle by inf.animateFloat(0f, 360f, infiniteRepeatable(tween(7000, easing = LinearEasing)), label = "angle")
-    val angle2 by inf.animateFloat(360f, 0f, infiniteRepeatable(tween(11000, easing = LinearEasing)), label = "angle2")
-    val glow by inf.animateFloat(0.25f, 0.75f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glow")
-    val accent = when {
+    val angle by inf.animateFloat(0f, 360f, infiniteRepeatable(tween(6000, easing = LinearEasing)), label = "angle")
+    val glow by inf.animateFloat(0.35f, 0.9f, infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glow")
+    val target = when {
         !serviceOn -> C.red
         running && paused -> C.amber
         running -> C.green
         else -> C.cyan
     }
+    val accent by animateColorAsState(target, tween(400), label = "acc")
     val label = when {
-        !serviceOn -> "SETUP"
-        running && paused -> "PAUSE"
-        running -> "STOP"
-        else -> "START"
+        !serviceOn -> "ACTIVER"
+        running && paused -> "REPRENDRE"
+        running -> "ARRETER"
+        else -> "LANCER"
     }
     val live = running && !paused
-    Box(Modifier.size(230.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val sc by animateFloatAsState(if (pressed) 0.95f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "press")
+    Box(
+        Modifier.size(220.dp).graphicsLayer { scaleX = sc; scaleY = sc }
+            .clickable(interactionSource = src, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
         Canvas(Modifier.fillMaxSize()) {
             val c = center
             val r = size.minDimension / 2f
             drawCircle(
                 brush = Brush.radialGradient(
-                    listOf(accent.copy(alpha = if (live) glow * 0.35f else 0.10f), Color.Transparent),
+                    listOf(accent.copy(alpha = if (live) glow * 0.40f else 0.14f), Color.Transparent),
                     center = c, radius = r,
                 ),
                 radius = r,
             )
-            rotate(if (live) angle else 0f, c) {
-                drawCircle(
-                    color = accent.copy(alpha = 0.9f), radius = r * 0.92f, center = c,
-                    style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(26f, 16f))),
+            // anneau fin
+            drawCircle(color = accent.copy(alpha = 0.25f), radius = r * 0.86f, center = c, style = Stroke(width = 2.dp.toPx()))
+            // arc lumineux qui tourne (fluide) quand le bot travaille
+            rotate(if (live) angle else -90f, c) {
+                drawArc(
+                    brush = Brush.sweepGradient(listOf(Color.Transparent, accent), center = c),
+                    startAngle = 0f, sweepAngle = if (live) 300f else 360f, useCenter = false,
+                    topLeft = Offset(c.x - r * 0.86f, c.y - r * 0.86f), size = Size(r * 1.72f, r * 1.72f),
+                    style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round),
                 )
             }
-            rotate(if (live) angle2 else 0f, c) {
-                drawCircle(
-                    color = accent.copy(alpha = 0.5f), radius = r * 0.80f, center = c,
-                    style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 10f))),
-                )
-            }
-            drawCircle(color = C.surface, radius = r * 0.68f, center = c)
-            drawCircle(color = accent.copy(alpha = 0.9f), radius = r * 0.68f, center = c, style = Stroke(width = 2.dp.toPx()))
-            // viseur
-            val len = r * 0.12f
-            val o = r * 0.96f
-            for ((dx, dy) in listOf(0f to -1f, 0f to 1f, -1f to 0f, 1f to 0f)) {
-                drawLine(
-                    accent, Offset(c.x + dx * o, c.y + dy * o), Offset(c.x + dx * (o - len), c.y + dy * (o - len)),
-                    3.dp.toPx(), StrokeCap.Square,
-                )
-            }
+            // disque central
+            drawCircle(
+                brush = Brush.verticalGradient(listOf(C.surface2, C.bg), startY = c.y - r * 0.7f, endY = c.y + r * 0.7f),
+                radius = r * 0.7f, center = c,
+            )
+            drawCircle(color = accent.copy(alpha = 0.55f), radius = r * 0.7f, center = c, style = Stroke(width = 1.5.dp.toPx()))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             GIcon(
                 when {
                     !serviceOn -> Ico.CONFIG
-                    running && paused -> Ico.PAUSE
+                    running && paused -> Ico.PLAY
                     running -> Ico.STOP
                     else -> Ico.PLAY
                 },
-                accent, 34.dp,
+                accent, 36.dp,
             )
-            Text(label, color = accent, fontSize = 26.sp, fontWeight = FontWeight.Black)
+            Spacer(Modifier.height(4.dp))
+            Text(label, color = accent, fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
             Text(
                 when {
-                    !serviceOn -> "service off"
-                    live -> "running..."
-                    running -> "paused"
-                    else -> "tap to run"
+                    !serviceOn -> "service inactif"
+                    live -> "en cours"
+                    running -> "en pause"
+                    else -> "touche pour lancer"
                 },
                 color = C.dim, fontSize = 11.sp,
             )
