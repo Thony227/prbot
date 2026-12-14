@@ -329,27 +329,8 @@ private class Runner(private val svc: BotService) {
                 champFichier = RX_FICHIER.containsMatchIn(texte),
                 boutons = boutons,
             )
-            if (p.liens.isEmpty() && p.type != null) {
-                // Pas d'adresse lisible : on construit la cible depuis le @pseudo, sinon on touchera le lien.
-                val pseudo = Regex("@([A-Za-z0-9._]+)").find(texte)?.groupValues?.get(1)
-                if (p.type == "follow" && pseudo != null) {
-                    p = p.copy(liens = listOf(InstaLink("https://www.instagram.com/$pseudo/", "profil", pseudo)))
-                } else {
-                    val tapNode = all.firstOrNull {
-                        it.clickable && s.subNorm(it.idx).length < 100 &&
-                            rx("instagram|lien|link|profil|publication|reel|ouvrir").containsMatchIn(s.subNorm(it.idx)) &&
-                            !rx("commencer|v[ée]rifier|continuer|fermer|annuler|suivante").containsMatchIn(s.subNorm(it.idx))
-                    }
-                    if (tapNode != null) {
-                        val kind = when (p.type) {
-                            "follow" -> "profil"
-                            "story" -> "story"
-                            else -> "publication"
-                        }
-                        p = p.copy(liens = listOf(InstaLink("tap:" + s.subNorm(tapNode.idx), kind, pseudo)))
-                    }
-                }
-            }
+            // Ne jamais déduire ou fabriquer une URL depuis le pseudo ou un libellé.
+            // Le lien autorisé est uniquement celui réellement exposé par le panneau PR.SOCIAL.
             return PanelInfo(root, p, s)
         }
 
@@ -613,11 +594,8 @@ private class Runner(private val svc: BotService) {
                 Bot.log("Aucune tâche exploitable (tour #$n, ${(now() - start) / 1000} s, lignes=$rr) : actualisation.", 0)
             }
             if (pg?.panelInfo() != null) closePanel()
-            if (n % 3 == 0) {
-                browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
-            } else {
-                refreshPage()
-            }
+            // Actualiser la page PR.SOCIAL dans l'onglet courant, sans ouvrir d'URL externe.
+            refreshPage()
             delay(2500)
             waitSnap((cfg.pageLoadWait + 50) * 100L, 250) { Page(it).webCount() >= 4 }
             delay(600)
@@ -718,12 +696,11 @@ private class Runner(private val svc: BotService) {
         } else if (pg.find(RX_CONTINUER) != null) {
             enCours = true
             clickBtn(RX_CONTINUER, "Continuer (étape)")
-        } else if (panel.liens.isEmpty()) {
-            return echec()
         }
 
-        // La perte de place doit être vue AVANT de dépenser l'action.
-        val lu = waitPanelOrPlace(6000)
+        // Après « Commencer » seulement, attendre le vrai lien visible dans le panneau.
+        // Une tâche sans place est traitée avant toute recherche de lien.
+        val lu = waitStartedPanelOrPlace(15000)
         if (lu is String) {
             Bot.log("Toutes les places sont déjà prises : tâche suivante.", 0)
             skipTaken(mission.id)
@@ -1098,21 +1075,26 @@ private class Runner(private val svc: BotService) {
         return true
     }
 
-    /** "prise" (String) dès qu'une place est perdue, sinon le panneau lu, sinon null. */
-    private suspend fun waitPanelOrPlace(timeoutMs: Long): Any? {
+    /** Attend le résultat de « Commencer » : place prise ou vrai lien affiché dans le panneau. */
+    private suspend fun waitStartedPanelOrPlace(timeoutMs: Long): Any? {
         val end = now() + timeoutMs
+        var dernier: PanelInfo? = null
         while (now() < end) {
+            waitIfPaused()
             val s = svc.snap()
             if (s != null && s.pkg != ig && s.pkg != own) {
                 val pg = Page(s)
                 val pi = pg.panelInfo()
                 val texte = if (pi != null) s.sub(pi.root) else s.allText()
                 if (Tasks.placesVides(texte, strict = pi == null)) return "prise"
-                if (pi != null) return pi
+                if (pi != null) {
+                    dernier = pi
+                    if (pi.panel.liens.isNotEmpty()) return pi
+                }
             }
-            delay(100)
+            delay(120)
         }
-        return null
+        return dernier
     }
 
     // ----------------------------------------------------------------- reprise / vérification
@@ -1316,12 +1298,6 @@ private class Runner(private val svc: BotService) {
             val p = info.panel
             if (Tasks.dejaPrise(info.snap.sub(info.root))) {
                 Bot.log("Tâche déjà prise, sautée : ${pseudo ?: row.id.take(30)}", 0)
-                ignorees.add(row.id)
-                closePanel()
-                continue
-            }
-            if (p.liens.isEmpty()) {
-                Bot.log("Tâche sans lien exploitable, sautée : ${pseudo ?: row.id.take(30)}", 2)
                 ignorees.add(row.id)
                 closePanel()
                 continue
