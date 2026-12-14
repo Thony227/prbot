@@ -156,6 +156,8 @@ private class Runner(private val svc: BotService) {
     private var lastContinueTapAt = 0L
     private var lastDebug = 0L
     private var lastAutoDump = 0L
+    // Empêche toute double soumission pendant que PR.SOCIAL traite déjà « Vérifier ».
+    private var lastVerifySubmittedAt = 0L
 
     /** Enregistre (et copie) l'arbre complet de l'écran, au plus une fois par minute. */
     private fun autoDump() {
@@ -696,10 +698,18 @@ private class Runner(private val svc: BotService) {
                 }
                 Res.REVIEW -> {
                     stat { it.copy(review = it.review + 1) }
-                    Bot.activity.value = BotActivity.ERROR
-                    status("À vérifier — arrêt de sécurité")
-                    Bot.log("Action non confirmée ou écran illisible : arrêt de sécurité. Aucune tâche n'est comptée comme terminée.", 2)
-                    return
+                    Bot.activity.value = BotActivity.READING
+                    Bot.log("Écran non confirmé : je ne compte pas la tâche, je relis PR.SOCIAL et poursuis sans répéter l'action Instagram.", 2)
+                    if (ensureBrowser()) {
+                        refreshPage()
+                        waitSnap(8000, 180) { snap ->
+                            val p = Page(snap)
+                            p.find(RX_SUIVANTE) != null || p.find(RX_VERIFIER) != null ||
+                                p.find(RX_CONTINUER) != null || p.rows().isNotEmpty()
+                        }
+                    }
+                    pause(0.8, 1.4)
+                    echecs = 0
                 }
                 Res.PENDING -> {
                     // Compteur OK = soumission de Vérifier suivie du passage à la tâche suivante.
@@ -1489,6 +1499,25 @@ private class Runner(private val svc: BotService) {
     }
 
     private suspend fun verify(box: ProofBox? = null): String {
+        // Après un envoi, le panneau peut rester affiché quelques secondes.
+        // On relit l'écran, mais on ne soumet jamais une deuxième fois la même vérification.
+        if (lastVerifySubmittedAt > 0L && now() - lastVerifySubmittedAt < 60_000L) {
+            val pg = page()
+            if (pg != null) {
+                if (pg.find(RX_SUIVANTE) != null) {
+                    val next = clickNext()
+                    return if (next == "prise") "prise" else "pending"
+                }
+                if (pg.panelInfo() == null && pg.rows().isNotEmpty()) return "pending"
+            }
+            Bot.log("Soumission déjà envoyée : attente du changement d'écran, sans recliquer sur Vérifier.", 0)
+            refreshPage()
+            waitSnap(5000, 180) { snap ->
+                val p = Page(snap)
+                p.find(RX_SUIVANTE) != null || (p.panelInfo() == null && p.rows().isNotEmpty())
+            }
+            return "pending"
+        }
         var clics = 0
         for (essai in 1..6) {
             val end = now() + if (essai == 1) 4500 else 2500
@@ -1521,23 +1550,28 @@ private class Runner(private val svc: BotService) {
                     Bot.log("[8/9] Je touche Vérifier une seule fois : aucune attente de validation distante.", 0)
                     if (!clickBtn(RX_VERIFIER, "Vérifier")) return "a_verifier"
                     Bot.log("Soumission envoyée. Recherche immédiate de « Tâche suivante »…", 0)
-                    val nextState = waitSnap(8000, 120) {
+                    lastVerifySubmittedAt = now()
+                    val nextState = waitSnap(12000, 150) {
                         val current = Page(it)
-                        current.find(RX_SUIVANTE) != null || current.rows().isNotEmpty()
+                        current.find(RX_SUIVANTE) != null ||
+                            (current.panelInfo() == null && current.rows().isNotEmpty())
                     }
                     if (nextState != null) {
                         val nextPage = Page(nextState)
                         if (nextPage.find(RX_SUIVANTE) != null) {
                             val next = clickNext()
-                            return if (next == "pending" || next == "prise") next else "a_verifier"
+                            return if (next == "pending" || next == "prise") next else "pending"
                         }
-                        if (nextPage.rows().isNotEmpty()) {
-                            Bot.log("La liste des missions est déjà affichée (bouton suivant absent) : reprise directe de la recherche.", 0)
+                        if (nextPage.panelInfo() == null && nextPage.rows().isNotEmpty()) {
+                            Bot.log("Panneau fermé, liste des missions relue : passage à la recherche suivante.", 0)
                             return "pending"
                         }
                     }
-                    Bot.log("Ni bouton suivant ni liste de missions lisible après l'envoi : état à vérifier, aucune seconde soumission.", 2)
-                    return "a_verifier"
+                    // Le panneau peut rester visible pendant le traitement serveur.
+                    // Ne jamais appuyer une deuxième fois sur Vérifier : on rend la main
+                    // à la boucle, qui relira l'écran et reprendra quand son état changera.
+                    Bot.log("Vérification envoyée : PR.SOCIAL traite encore la demande. Relecture de l'écran sans nouvelle soumission.", 1)
+                    return "pending"
                 }
                 "etape" -> return "suite"
                 "banniere" -> {
