@@ -153,6 +153,10 @@ private class Runner(private val svc: BotService) {
     private suspend fun click(n: N): Boolean =
         if (n.pkg == ig) svc.click(n) else svc.tap(n.cx, n.cy)
 
+    /** Clé d'une action : un lien « touché à l'écran » (tap:…) est identique d'une lecture à l'autre. */
+    private fun cleAct(a: Act): Pair<String, String> =
+        (if (a.href.startsWith("tap:")) "tap" else a.href.lowercase()) to a.action
+
     private fun status(s: String) {
         Bot.status.value = s
     }
@@ -322,7 +326,8 @@ private class Runner(private val svc: BotService) {
             val root = if (withLink >= 0) withLink else withType
             if (root < 0) return null
             val all = listOf(s.nodes[root]) + s.descendants(root)
-            val hrefs = all.mapNotNull { igHref(it) }
+            // Une adresse tronquée (« … » ou « ... ») n'est pas exploitable telle quelle : on touchera le lien affiché.
+            val hrefs = all.mapNotNull { igHref(it) }.filter { !it.contains("...") && !it.contains("…") }
             val texte = s.sub(root)
             val boutons = all.filter { it.buttonLike }.map { s.sub(it.idx) }
             var p = Tasks.lirePanneau(
@@ -332,10 +337,37 @@ private class Runner(private val svc: BotService) {
                 champFichier = RX_FICHIER.containsMatchIn(texte),
                 boutons = boutons,
             )
-            // Ne jamais fabriquer un lien Instagram depuis un pseudo :
-            // PR.social révèle le vrai lien uniquement après « Commencer ».
-            // Le Runner relira le panneau et ne cliquera que le lien réellement affiché.
+            // Jamais de lien fabriqué depuis un pseudo : PR.social n'affiche le vrai lien qu'après « Commencer ».
+            // Si ce lien est réellement affiché (mais illisible/tronqué), on le désigne par « tap:lien » :
+            // le Runner touchera exactement ce lien-là dans pr.social.
+            if (p.liens.isEmpty() && p.type != null) {
+                val affiche = all.any { n -> estLienAffiche(n) }
+                val demarree = find(RX_VERIFIER) != null
+                val titreEtape = all.any { n -> isWeb(n) && rx("\\bouvr(ez|ir)\\b").containsMatchIn(s.subNorm(n.idx)) && s.subNorm(n.idx).length < 160 }
+                val href = when {
+                    affiche -> "tap:lien"
+                    demarree && titreEtape -> "tap:#curseur"
+                    else -> null
+                }
+                if (href != null) {
+                    val kind = when (p.type) {
+                        "follow" -> "profil"
+                        "story" -> "story"
+                        else -> "publication"
+                    }
+                    val pseudo = Regex("@([A-Za-z0-9._]+)").find(texte)?.groupValues?.get(1)
+                    p = p.copy(liens = listOf(InstaLink(href, kind, pseudo)))
+                }
+            }
             return PanelInfo(root, p, s)
+        }
+
+        /** Nœud web qui est le lien Instagram affiché dans pr.social (pas le bouton « copier »). */
+        fun estLienAffiche(n: N): Boolean {
+            if (!isWeb(n) || n.w <= 20 || n.h <= 10) return false
+            if (rx("copier|copy").containsMatchIn(n.label)) return false
+            val st = s.subNorm(n.idx)
+            return st.contains("instagram.com") && st.length < 120
         }
 
         fun bannerCard(btn: N): String {
@@ -377,8 +409,57 @@ private class Runner(private val svc: BotService) {
             }
             delay(150)
         }
+        // Écran illisible : « curseur » sur le gros bouton orange (Commencer / Vérifier / Tâche suivante).
+        val s = svc.snap()
+        if (s != null && s.pkg == browserPkg && Page(s).webCount() < 2 &&
+            rx("commencer|v[ée]rifier|t[âa]che suivante").containsMatchIn(label)
+        ) {
+            Bot.log("Écran illisible : curseur sur le bouton orange principal ('$label').", 2)
+            if (blindTapPrimary()) return true
+        }
         Bot.log("Bouton '$label' introuvable.", 2)
         return false
+    }
+
+    /** Repère par capture le grand bouton orange du bas de page et le touche. */
+    private suspend fun blindTapPrimary(): Boolean {
+        val bmp = svc.screenshot() ?: return false
+        try {
+            val w = bmp.width
+            val h = bmp.height
+            val bandes = ArrayList<IntArray>()
+            var debut = -1
+            var fin = -1
+            var y = (h * 0.55).toInt()
+            val yMax = (h * 0.98).toInt()
+            while (y < yMax) {
+                var hits = 0
+                var tot = 0
+                var x = (w * 0.10).toInt()
+                while (x < (w * 0.90).toInt()) {
+                    val c = bmp.getPixel(x, y)
+                    val r = (c shr 16) and 0xFF
+                    val g = (c shr 8) and 0xFF
+                    val b = c and 0xFF
+                    tot++
+                    if (r > 190 && g in 25..150 && b < 80 && r - g > 80) hits++
+                    x += 12
+                }
+                if (hits * 2 > tot) {
+                    if (debut < 0) debut = y
+                    fin = y
+                } else if (debut >= 0) {
+                    if (fin - debut >= 40) bandes.add(intArrayOf(debut, fin))
+                    debut = -1
+                }
+                y += 4
+            }
+            if (debut >= 0 && fin - debut >= 40) bandes.add(intArrayOf(debut, fin))
+            val b = bandes.filter { (it[0] + it[1]) / 2 <= (h * 0.93).toInt() }.lastOrNull() ?: bandes.lastOrNull() ?: return false
+            return svc.tap(w / 2, (b[0] + b[1]) / 2)
+        } finally {
+            bmp.recycle()
+        }
     }
 
     private suspend fun clickSuivante(): Boolean {
@@ -455,6 +536,34 @@ private class Runner(private val svc: BotService) {
             } else break
         }
         return true
+    }
+
+    /** Recharge pr.social dans l'onglet courant (menu ⋮ → Actualiser), sans ouvrir d'autre onglet. */
+    private suspend fun reloadSameTab() {
+        val s = svc.snap()
+        if (s != null && s.pkg == browserPkg) {
+            val pg = Page(s)
+            val menu = s.nodes.firstOrNull {
+                !pg.isWeb(it) && it.w > 0 && it.h > 0 &&
+                    (it.id.endsWith(":id/menu_button") || rx("plus d.options|more options|^menu$").containsMatchIn(it.d))
+            }
+            if (menu != null) {
+                svc.tap(menu.cx, menu.cy)
+                delay(700)
+                val s2 = svc.snap()
+                val item = s2?.nodes?.firstOrNull {
+                    it.w > 0 && it.h > 0 && rx("^(actualiser|recharger|reload|refresh)( la page)?$").containsMatchIn(it.t.ifEmpty { it.d })
+                }
+                if (item != null) {
+                    svc.tap(item.cx, item.cy)
+                    Bot.log("Page actualisée (même onglet).", 0)
+                    return
+                }
+                svc.back()
+                delay(300)
+            }
+        }
+        refreshPage()
     }
 
     private suspend fun refreshPage() {
@@ -536,7 +645,7 @@ private class Runner(private val svc: BotService) {
                         Bot.log("$echecs échecs d'affilée : réinitialisation $reinits/5.", 2)
                         ignorees.clear()
                         bannerIgnoreUntil = 0
-                        browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
+                        reloadSameTab()
                         echecs = 0
                         if (reinits >= 5) {
                             Bot.log("Arrêt : les réinitialisations n'ont rien changé.", 3)
@@ -596,8 +705,8 @@ private class Runner(private val svc: BotService) {
                 return
             }
             if (loaded == null) {
-                Bot.log("Page pas chargée après ${cfg.pageLoadWait / 10} s : rechargement.", 2)
-                browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
+                Bot.log("Page pas chargée après ${cfg.pageLoadWait / 10} s : rechargement dans le même onglet.", 2)
+                reloadSameTab()
                 delay(5000)
                 continue
             }
@@ -608,11 +717,8 @@ private class Runner(private val svc: BotService) {
                 Bot.log("Aucune tâche exploitable (tour #$n, ${(now() - start) / 1000} s, lignes=$rr) : actualisation.", 0)
             }
             if (pg?.panelInfo() != null) closePanel()
-            if (n % 3 == 0) {
-                browserPkg?.let { svc.openUrl(cfg.siteUrl, it) }
-            } else {
-                refreshPage()
-            }
+            // Toujours dans l'onglet déjà ouvert : jamais de nouvel onglet.
+            if (n % 3 == 0) reloadSameTab() else refreshPage()
             delay(2500)
             waitSnap((cfg.pageLoadWait + 50) * 100L, 250) { Page(it).webCount() >= 4 }
             delay(600)
@@ -705,16 +811,43 @@ private class Runner(private val svc: BotService) {
             }
         }
 
+        var attente = 0L
         if (pg.find(RX_COMMENCER) != null) {
             status("Démarrage de la tâche")
             if (!clickCommencer()) return echec()
+            attente = cfg.linkWait * 100L + 3000
         } else if (pg.find(RX_VERIFIER) != null) {
             enCours = true
+            attente = 5000
         } else if (pg.find(RX_CONTINUER) != null) {
             enCours = true
             clickBtn(RX_CONTINUER, "Continuer (étape)")
+            attente = 5000
         } else if (panel.liens.isEmpty()) {
             return echec()
+        }
+
+        // Après « Commencer », le lien Instagram met un instant à apparaître : on l'attend.
+        // Places prises → Tâche suivante ; autre tâche en cours → Continuer ; pas de lien → Instagram n'est PAS ouvert.
+        if (attente > 0) {
+            when (waitAfterStart(attente)) {
+                "prise" -> {
+                    Bot.log("Toutes les places sont déjà prises : tâche suivante.", 0)
+                    skipTaken(mission.id)
+                    return Res.SKIP
+                }
+                "conflit" -> {
+                    Bot.log("Une autre tâche est en cours : je la termine d'abord.", 0)
+                    mission.id?.let { ignorees.add(it) }
+                    if (!continueIfInProgress()) closePanel()
+                    return Res.SKIP
+                }
+                "sans-lien" -> {
+                    Bot.log("[4/9] Le lien Instagram n'apparaît pas dans pr.social : je n'ouvre pas Instagram.", 2)
+                    autoDump()
+                    return echec()
+                }
+            }
         }
 
         // La perte de place doit être vue AVANT de dépenser l'action.
@@ -746,7 +879,7 @@ private class Runner(private val svc: BotService) {
                 Bot.log("Aucune action exploitable sur cette consigne.", 2)
                 return echec()
             }
-            val restantes = actions.filter { (it.href.lowercase() to it.action) !in done }
+            val restantes = actions.filter { cleAct(it) !in done }
             if (restantes.isNotEmpty()) {
                 for (a in restantes) {
                     waitIfPaused()
@@ -765,10 +898,10 @@ private class Runner(private val svc: BotService) {
                             applyLimit(panel, panel.type)
                             return abandon()
                         }
-                        val demandees = Tasks.construireActions(panel).map { it.href.lowercase() to it.action }
-                        if ((a.href.lowercase() to a.action) !in demandees) {
+                        val demandees = Tasks.construireActions(panel).map { cleAct(it) }
+                        if (cleAct(a) !in demandees) {
                             Bot.log("Consigne modifiée : '${a.action}' n'est plus demandée, sautée.", 0)
-                            done.add(a.href.lowercase() to a.action)
+                            done.add(cleAct(a))
                             continue
                         }
                     }
@@ -788,7 +921,7 @@ private class Runner(private val svc: BotService) {
                     if (resultat == "deja") {
                         if (enCours) resultat = "ok"
                         else {
-                            Mem.memoriser(a.href)
+                            if (!a.href.startsWith("tap:")) Mem.memoriser(a.href)
                             returnBrowser()
                             return abandon(annuler = true)
                         }
@@ -809,8 +942,8 @@ private class Runner(private val svc: BotService) {
                         }
                     }
                     Bot.log("[6/9] Action faite dans Instagram : ${Tasks.TYPE_LABELS[a.action] ?: a.action}.", 1)
-                    done.add(a.href.lowercase() to a.action)
-                    journal.add("${a.action} ${a.href.substringAfter("instagram.com")}")
+                    done.add(cleAct(a))
+                    journal.add("${a.action} ${if (a.href.startsWith("tap:")) "(lien affiché)" else a.href.substringAfter("instagram.com")}")
                     noteAction()
                 }
                 Bot.log("[7/9] Retour dans Chrome.", 0)
@@ -826,7 +959,7 @@ private class Runner(private val svc: BotService) {
                     }
                     if (panel.limite) applyLimit(panel, panel.type)
                 }
-                val reste = Tasks.construireActions(panel).filter { (it.href.lowercase() to it.action) !in done }
+                val reste = Tasks.construireActions(panel).filter { cleAct(it) !in done }
                 if (reste.isNotEmpty()) continue
             }
 
@@ -847,7 +980,7 @@ private class Runner(private val svc: BotService) {
             when (verify(box)) {
                 "prise" -> return Res.SKIP
                 "ok" -> {
-                    for (a in actions) Mem.memoriser(a.href)
+                    for (a in actions) if (!a.href.startsWith("tap:")) Mem.memoriser(a.href)
                     echecsEnCours = 0
                     stat { s ->
                         val t = panel.type ?: "autre"
@@ -1036,26 +1169,53 @@ private class Runner(private val svc: BotService) {
     private suspend fun continueIfInProgress(): Boolean {
         var pg = page() ?: return false
         val text = Txt.norm(pg.s.allText())
-        val conflict = rx(
-            "vous avez une autre t[âa]che en cours|terminez la t[âa]che|another task in progress|finish the task"
-        ).containsMatchIn(text)
+        val rxConflit = rx("vous avez une autre t[âa]che en cours|terminez la t[âa]che|another task in progress|finish the task")
+        val conflict = rxConflit.containsMatchIn(text)
         val inProgress = RX_EN_COURS_MSG.containsMatchIn(text)
         if (!conflict && !inProgress) return false
 
-        // Le panneau de la nouvelle tâche masque la bannière. Fermer uniquement son X.
+        // Le panneau de la nouvelle tâche masque la bannière : on ferme sa fiche avec le petit X
+        // (au-dessus de « places restantes »), jamais avec « Tâche suivante ».
         if (conflict) {
-            val close = pg.find(rx("^\\s*[x×✕✖]\\s*$"), 12)
-            if (close != null && close.cy > svc.screenH * 0.30) {
-                Bot.log("Une autre tâche est déjà en cours : je ferme la nouvelle fiche.", 0)
+            val rxX = rx("^\\s*[x×✕✖]\\s*$")
+            val rxFermer = rx("^\\s*(fermer|close|dismiss|annuler la s[ée]lection)\\s*$")
+            val close = pg.s.nodes.firstOrNull {
+                pg.isWeb(it) && it.w > 0 && it.h > 0 && it.cy > svc.screenH * 0.12 &&
+                    (rxX.containsMatchIn(it.text) || rxFermer.containsMatchIn(it.desc) || rxFermer.containsMatchIn(it.text) || rxX.containsMatchIn(it.desc))
+            }
+            Bot.log("Une autre tâche est déjà en cours : je ferme la nouvelle fiche (X).", 0)
+            if (close != null) {
                 click(close)
-                delay(500)
+            } else {
+                // « Curseur » : le X est en haut à droite de la fiche, à hauteur de son titre.
+                val pi0 = pg.panelInfo()
+                val haut = pi0?.let { p0 -> (listOf(pg.s.nodes[p0.root]) + pg.s.descendants(p0.root)).filter { pg.isWeb(it) && it.w > 20 && it.h > 10 } }
+                    ?.minByOrNull { it.r.top }
+                val y = haut?.cy ?: (svc.screenH * 0.40).toInt()
+                svc.tap((svc.screenW * 0.907).toInt(), y)
+            }
+            delay(600)
+            pg = page() ?: return false
+            if (rxConflit.containsMatchIn(Txt.norm(pg.s.allText())) && pg.find(RX_CONTINUER, 30) == null) {
+                // Fiche toujours ouverte : on actualise la page (même onglet) pour retrouver la bannière.
+                reloadSameTab()
+                delay(2500)
+                waitSnap(8000, 250) { Page(it).webCount() >= 4 }
                 pg = page() ?: return false
             }
         }
 
-        val banner = pg.find(RX_CONTINUER, 30)
+        var banner = pg.find(RX_CONTINUER, 30)
             ?: pg.find(RX_CONTINUER_LARGE, 30)
-            ?: return false
+        if (banner == null && !conflict) return false
+        if (banner == null) {
+            // Après la fermeture, pas de bannière visible : on actualise puis on cherche Continuer.
+            reloadSameTab()
+            delay(2500)
+            waitSnap(8000, 250) { Page(it).webCount() >= 4 }
+            pg = page() ?: return false
+            banner = pg.find(RX_CONTINUER, 30) ?: pg.find(RX_CONTINUER_LARGE, 30) ?: return false
+        }
         val card = pg.bannerCard(banner)
         if (card.isNotEmpty() && !rx("t[âa]che en cours|continue|reprendre").containsMatchIn(card)) {
             return false
@@ -1136,6 +1296,39 @@ private class Runner(private val svc: BotService) {
         return null
     }
 
+    /**
+     * Attend, après « Commencer », que pr.social affiche le lien Instagram.
+     * Rend "prise" (places prises), "conflit" (autre tâche en cours), "lien" (lien affiché) ou "sans-lien" (délai dépassé).
+     */
+    private suspend fun waitAfterStart(timeoutMs: Long): String {
+        val end = now() + timeoutMs
+        val rxConflit = rx("vous avez une autre t[âa]che en cours|terminez la t[âa]che|another task in progress|finish the task")
+        var lienVu = 0L
+        while (now() < end) {
+            waitIfPaused()
+            val s = svc.snap()
+            if (s != null && s.pkg != ig && s.pkg != own) {
+                val pg = Page(s)
+                if (takenScreen(pg)) return "prise"
+                val txt = Txt.norm(s.allText())
+                if (rxConflit.containsMatchIn(txt)) return "conflit"
+                val pi = pg.panelInfo()
+                if (pi != null) {
+                    if (Tasks.placesVides(s.sub(pi.root), strict = false)) return "prise"
+                    val l = pi.panel.liens
+                    // Un lien réellement lisible est pris tout de suite ; le « curseur » attend un peu plus longtemps.
+                    if (l.any { !it.href.startsWith("tap:#") }) return "lien"
+                    if (l.isNotEmpty()) {
+                        if (lienVu == 0L) lienVu = now()
+                        if (now() - lienVu > 2500) return "lien"
+                    }
+                }
+            }
+            delay(150)
+        }
+        return "sans-lien"
+    }
+
     // ----------------------------------------------------------------- reprise / vérification
 
     private suspend fun resumePending(): Res? {
@@ -1146,17 +1339,9 @@ private class Runner(private val svc: BotService) {
                 if (r == "ok") stat { it.copy(ok = it.ok + 1) }
                 return if (r == "prise") Res.SKIP else Res.OK
             }
-            if (pg.find(RX_VERIFIER) != null) {
-                when (verify()) {
-                    "ok" -> {
-                        stat { it.copy(ok = it.ok + 1) }
-                        return Res.OK
-                    }
-                    "prise" -> return Res.SKIP
-                    "suite" -> continue
-                    else -> return null
-                }
-            }
+            // Fiche déjà démarrée (Vérifier visible) : on ne vérifie PAS tout de suite,
+            // le déroulé normal rouvre le lien, fait l'action dans Instagram puis touche Vérifier.
+            if (pg.find(RX_VERIFIER) != null && pg.panelInfo() != null) return null
             if (continueIfInProgress()) {
                 waitSnap(3000) { Page(it).panelInfo() != null || Page(it).find(RX_VERIFIER) != null }
                 continue
@@ -1270,7 +1455,7 @@ private class Runner(private val svc: BotService) {
                 Bot.log("Tâche déjà prise : on passe à la suivante.", 0)
                 closePanel()
             } else if (pg.find(RX_COMMENCER) != null || pg.find(RX_VERIFIER) != null || pg.find(RX_CONTINUER) != null) {
-                if (pi.panel.type != null && (pi.panel.liens.isNotEmpty() || pg.find(RX_COMMENCER) != null)) {
+                if (pi.panel.type != null) {
                     val enCours = (pg.find(RX_CONTINUER) != null || pg.find(RX_VERIFIER) != null) && pg.find(RX_COMMENCER) == null
                     Bot.log("Panneau lu : " + Tasks.decrire(pi.panel), 0)
                     return Mission(null, null, enCours, pi.panel)
@@ -1341,8 +1526,9 @@ private class Runner(private val svc: BotService) {
                 closePanel()
                 continue
             }
-            if (p.liens.isEmpty() && pg.find(RX_COMMENCER) == null) {
-                Bot.log("Lien absent et aucun bouton Commencer : fiche relue, sans ouvrir Instagram.", 2)
+            val pgFiche = Page(info.snap)
+            if (p.liens.isEmpty() && pgFiche.find(RX_COMMENCER) == null && pgFiche.find(RX_VERIFIER) == null && pgFiche.find(RX_CONTINUER) == null) {
+                Bot.log("Fiche sans bouton Commencer ni lien : ignorée, sans ouvrir Instagram.", 2)
                 ignorees.add(row.id)
                 closePanel()
                 continue
@@ -1428,22 +1614,32 @@ private class Runner(private val svc: BotService) {
             val pi = pg.panelInfo()
             val zone = if (pi != null) listOf(pg.s.nodes[pi.root]) + pg.s.descendants(pi.root) else pg.s.nodes
             val web = zone.filter { pg.isWeb(it) && it.w > 20 && it.h > 10 }
-            val node = if (a.href.startsWith("tap:")) {
-                val label = a.href.removePrefix("tap:")
-                web.firstOrNull { it.clickable && pg.s.subNorm(it.idx) == label }
-            } else {
-                fun estCopie(n: N) = rx("copier|copy").containsMatchIn(n.label)
-                val exacts = web.filter { n ->
-                    val h = pg.igHref(n)
-                    h != null && !estCopie(n) && Tasks.analyserLien(h)?.href.equals(a.href, ignoreCase = true)
+            fun estCopie(n: N) = rx("copier|copy").containsMatchIn(n.label)
+            val exacts = if (a.href.startsWith("tap:")) emptyList() else web.filter { n ->
+                val h = pg.igHref(n)
+                h != null && !estCopie(n) && Tasks.analyserLien(h)?.href.equals(a.href, ignoreCase = true)
+            }
+            val tous = web.filter { n ->
+                !estCopie(n) && (pg.igHref(n) != null || pg.s.subNorm(n.idx).let { it.contains("instagram.com") && it.length < 120 })
+            }
+            // Le nœud qui porte lui-même le texte « instagram.com/… » d'abord, puis le plus petit.
+            val node = (exacts.ifEmpty { tous }).minByOrNull {
+                val propre = Txt.norm(it.text.ifEmpty { it.desc }).contains("instagram.com")
+                (if (propre) 0 else 1) * 2_000_000 + (if (it.clickable) 0 else 1) * 1_000_000 + it.w * it.h
+            }
+            if (node != null) {
+                Bot.log("[4/9] Je touche le lien Instagram entouré dans pr.social.", 0)
+                return svc.tap(node.cx, node.cy)
+            }
+            if (a.href == "tap:#curseur") {
+                // Écran non lisible : « curseur » sous le titre « Ouvrez… » où s'affiche le lien entouré.
+                val titre = web.firstOrNull { rx("\\bouvr(ez|ir)\\b").containsMatchIn(pg.s.subNorm(it.idx)) && pg.s.subNorm(it.idx).length < 160 }
+                if (titre != null) {
+                    Bot.log("[4/9] Lien illisible : je touche l'endroit où s'affiche le lien entouré (curseur).", 0)
+                    return svc.tap((svc.screenW * 0.30).toInt(), titre.cy + (svc.screenH * 0.05).toInt())
                 }
-                val tous = web.filter { n ->
-                    !estCopie(n) && (pg.igHref(n) != null || pg.s.subNorm(n.idx).let { it.contains("instagram.com") && it.length < 120 })
-                }
-                (exacts.ifEmpty { tous }).minByOrNull { (if (it.clickable) 0 else 1) * 1_000_000 + it.w * it.h }
-            } ?: return false
-            Bot.log("[4/9] Je touche le lien Instagram entouré dans pr.social.", 0)
-            return svc.tap(node.cx, node.cy)
+            }
+            return false
         }
 
         // Le lien met parfois un instant à apparaître après « Commencer » : on l'attend, sans jamais ouvrir Instagram autrement.

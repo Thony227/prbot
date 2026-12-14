@@ -40,10 +40,13 @@ jobs:
           name: GhostPR-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Publier l'APK (release "latest")
+      # "natif" publie dans la release "latest" ; les autres branches (ex. kaleidoscope) ont leur propre release,
+      # pour ne jamais écraser la version stable.
+      - name: Publier l'APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name == 'natif' && 'latest' || 'kaleidoscope' }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk GhostPR.apk
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest GhostPR.apk --title "GhostPR - derniere version" --notes "APK a installer sur le telephone (Releases > latest > GhostPR.apk)." --prerelease
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" GhostPR.apk --target "$GITHUB_SHA" --title "GhostPR - $TAG" --notes "APK a installer sur le telephone (Releases > $TAG > GhostPR.apk)." --prerelease
