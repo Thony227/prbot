@@ -1187,25 +1187,74 @@ private class Runner(private val svc: BotService) {
     private fun takenScreen(pg: Page): Boolean =
         pg.find(RX_SUIVANTE) != null && Tasks.placesVides(Txt.norm(pg.s.allText()), strict = true)
 
-    /** Clique « Tâche suivante » ; "prise" si c'était l'écran « places prises », sinon "ok" (tâche validée). */
+    /** La liste PR.SOCIAL peut réapparaître avant que les lignes soient lisibles par l'accessibilité. */
+    private fun isMissionListScreen(pg: Page): Boolean {
+        val text = Txt.norm(pg.s.allText())
+        val header = text.contains("taches") && text.contains("instagram")
+        val empty = rx("c'est tout pour l'instant|de nouvelles taches apparaissent|no tasks available").containsMatchIn(text)
+        return pg.find(RX_SUIVANTE) == null &&
+            pg.find(RX_COMMENCER) == null &&
+            pg.find(RX_VERIFIER) == null &&
+            pg.panelInfo() == null &&
+            (pg.rows().isNotEmpty() || header || empty)
+    }
+
+    /** Clique « Tâche suivante », puis attend le retour réel à la liste ou au panneau suivant. */
     private suspend fun clickNext(): String {
-        val pg = page() ?: return "a_verifier"
-        val taken = takenScreen(pg)
+        val before = page() ?: return "a_verifier"
+        val beforeText = Txt.norm(before.s.allText())
+        val taken = takenScreen(before)
         if (!clickSuivante()) return "a_verifier"
-        if (taken) {
-            Bot.log("Toutes les places sont prises : tâche suivante ouverte.", 0)
-            return "prise"
-        }
-        val changed = waitSnap(5000, 150) { snap ->
+
+        fun transitioned(snap: Snap): Boolean {
+            if (browserPkg != null && snap.pkg != browserPkg) return false
             val next = Page(snap)
-            next.find(RX_SUIVANTE) == null &&
-                (next.panelInfo() != null || next.rows().isNotEmpty() || next.find(RX_COMMENCER) != null)
+            if (next.find(RX_SUIVANTE) != null) return false
+            // Un panneau de mission ou son bouton Commencer signifie que la mission suivante est prête.
+            if (next.panelInfo() != null || next.find(RX_COMMENCER) != null) return true
+            // Ne pas exiger rows().isNotEmpty() : la liste web peut être visible pendant
+            // que ses cartes ne sont pas encore exposées dans l'arbre d'accessibilité.
+            val changed = Txt.norm(snap.allText()) != beforeText
+            return changed && isMissionListScreen(next)
         }
-        if (changed == null) {
-            Bot.log("Le clic sur Tâche suivante n'a pas produit de transition vérifiable.", 2)
+
+        var nextScreen = waitSnap(7000, 120, ::transitioned)
+
+        // Si le premier appui n'a pas fait disparaître le bouton, un second appui unique
+        // est autorisé. On ne répète jamais le clic une fois la transition commencée.
+        if (nextScreen == null) {
+            val current = page()
+            if (current != null && current.find(RX_SUIVANTE) != null) {
+                Bot.log("Le bouton Tâche suivante est toujours affiché : nouvel essai unique.", 1)
+                if (clickSuivante()) nextScreen = waitSnap(5000, 120, ::transitioned)
+            }
+        }
+
+        if (nextScreen == null) {
+            val current = page()
+            if (current != null && isMissionListScreen(current)) {
+                // PR.social a bien quitté l'écran précédent, même si l'OCR/accessibilité
+                // n'a pas encore extrait les cartes de tâches. La boucle principale reprend.
+                nextScreen = current.s
+            }
+        }
+
+        if (nextScreen == null) {
+            val current = page()
+            Bot.log(
+                "Après Tâche suivante, écran non reconnu : " +
+                    (current?.sample(10) ?: "aucun contenu navigateur") +
+                    ". Je ne relance pas l'action précédente.",
+                2,
+            )
             return "a_verifier"
         }
-        Bot.log("PR.SOCIAL a affiché l'écran suivant. La validation de la tâche précédente n'est pas confirmée : statut en attente.", 1)
+
+        if (taken) {
+            Bot.log("Toutes les places sont prises : retour à la liste confirmé.", 0)
+            return "prise"
+        }
+        Bot.log("Retour à l'écran des tâches confirmé. La validation PR.SOCIAL reste indépendante.", 1)
         return "pending"
     }
 
