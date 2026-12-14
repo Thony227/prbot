@@ -1075,6 +1075,23 @@ private class Runner(private val svc: BotService) {
         return true
     }
 
+    /** Lit le panneau après ouverture d'une ligne, ou détecte immédiatement une place prise. */
+    private suspend fun waitPanelOrPlace(timeoutMs: Long): Any? {
+        val end = now() + timeoutMs
+        while (now() < end) {
+            val s = svc.snap()
+            if (s != null && s.pkg != ig && s.pkg != own) {
+                val pg = Page(s)
+                val pi = pg.panelInfo()
+                val texte = if (pi != null) s.sub(pi.root) else s.allText()
+                if (Tasks.placesVides(texte, strict = pi == null)) return "prise"
+                if (pi != null) return pi
+            }
+            delay(100)
+        }
+        return null
+    }
+
     /** Attend le résultat de « Commencer » : place prise ou vrai lien affiché dans le panneau. */
     private suspend fun waitStartedPanelOrPlace(timeoutMs: Long): Any? {
         val end = now() + timeoutMs
