@@ -332,27 +332,9 @@ private class Runner(private val svc: BotService) {
                 champFichier = RX_FICHIER.containsMatchIn(texte),
                 boutons = boutons,
             )
-            if (p.liens.isEmpty() && p.type != null) {
-                // Pas d'adresse lisible : on construit la cible depuis le @pseudo, sinon on touchera le lien.
-                val pseudo = Regex("@([A-Za-z0-9._]+)").find(texte)?.groupValues?.get(1)
-                if (p.type == "follow" && pseudo != null) {
-                    p = p.copy(liens = listOf(InstaLink("https://www.instagram.com/$pseudo/", "profil", pseudo)))
-                } else {
-                    val tapNode = all.firstOrNull {
-                        it.clickable && s.subNorm(it.idx).length < 100 &&
-                            rx("instagram|lien|link|profil|publication|reel|ouvrir").containsMatchIn(s.subNorm(it.idx)) &&
-                            !rx("commencer|v[ée]rifier|continuer|fermer|annuler|suivante").containsMatchIn(s.subNorm(it.idx))
-                    }
-                    if (tapNode != null) {
-                        val kind = when (p.type) {
-                            "follow" -> "profil"
-                            "story" -> "story"
-                            else -> "publication"
-                        }
-                        p = p.copy(liens = listOf(InstaLink("tap:" + s.subNorm(tapNode.idx), kind, pseudo)))
-                    }
-                }
-            }
+            // Ne jamais fabriquer un lien Instagram depuis un pseudo :
+            // PR.social révèle le vrai lien uniquement après « Commencer ».
+            // Le Runner relira le panneau et ne cliquera que le lien réellement affiché.
             return PanelInfo(root, p, s)
         }
 
