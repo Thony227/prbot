@@ -358,12 +358,55 @@ private class Runner(private val svc: BotService) {
         }
 
         fun rows(): List<Row> {
+            // 1) Priorité aux vraies cartes exposées par l'arbre d'accessibilité.
             val cands = s.nodes.filter { it.clickable && it.enabled && isWeb(it) }
                 .map { it to s.subNorm(it.idx) }
-                .filter { (_, st) -> st.length in 12..260 && Tasks.type(st) != null && rx("places?\\s*:|\\$\\s*\\d").containsMatchIn(st) }
+                .filter { (_, st) ->
+                    st.length in 12..260 && Tasks.type(st) != null &&
+                        rx("places?\\s*:|\\$\\s*\\d").containsMatchIn(st)
+                }
             val ids = cands.map { it.first.idx }.toSet()
-            return cands.filter { (n, _) -> s.descendants(n.idx).none { it.idx in ids } }
-                .map { (n, st) -> Row(st.take(90), st, n) }
+            val accessible = cands.filter { (n, _) -> s.descendants(n.idx).none { it.idx in ids } }
+                .map { (n, st) -> Row(st.take(260), st, n) }
+
+            // 2) Chrome n'expose pas toujours les cartes comme éléments cliquables.
+            //    Dans ce cas, l'OCR fournit le titre + ses coordonnées : on regroupe
+            //    les lignes visibles sous chaque titre et on touche le titre de la carte.
+            val ocr = s.nodes.filter {
+                it.cls == "ocr_text" && it.pkg == s.pkg && it.enabled &&
+                    it.w > 12 && it.h > 5 && it.cy > 0
+            }.sortedBy { it.cy }
+            val titleRx = rx(
+                "^(abonnement|j'aime|commentaire|commenter|comment|enregistrer|sauvegarder|" +
+                    "story|stories|repost|republication)\\s+sur\\s+instagram\\b"
+            )
+            val titles = ocr.filter { titleRx.containsMatchIn(Txt.norm(it.text)) }
+            val ocrRows = ArrayList<Row>()
+            for ((index, title) in titles.withIndex()) {
+                val nextTitleTop = titles.getOrNull(index + 1)?.r?.top ?: Int.MAX_VALUE
+                val bottom = minOf(title.cy + 105, nextTitleTop - 8)
+                val related = ocr.filter { line ->
+                    line.idx != title.idx && line.cy >= title.cy - 28 &&
+                        line.cy <= bottom && line.cy < nextTitleTop - 5
+                }
+                val combined = (listOf(title.text) + related.map { it.text })
+                    .distinct().joinToString(" ").trim()
+                val pseudo = Regex("@[A-Za-z0-9._]+").find(combined)?.value
+                val hasCardMetadata = rx("@[A-Za-z0-9._]+|places?\\s*:|\\$\\s*\\d")
+                    .containsMatchIn(combined)
+                if (!hasCardMetadata || Tasks.type(title.text) == null) continue
+
+                // Ne pas ajouter une deuxième fois une carte déjà lue par accessibilité.
+                val alreadyFound = accessible.any { row ->
+                    val existingPseudo = Regex("@[A-Za-z0-9._]+").find(row.text)?.value
+                    pseudo != null && existingPseudo?.equals(pseudo, ignoreCase = true) == true
+                }
+                if (alreadyFound) continue
+
+                val stableId = pseudo?.lowercase() ?: "ocr:${Txt.norm(title.text)}:${title.cy / 20}"
+                ocrRows.add(Row(stableId, combined.take(260), title))
+            }
+            return accessible + ocrRows
         }
 
         fun panelInfo(): PanelInfo? {
