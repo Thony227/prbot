@@ -289,7 +289,10 @@ private class Runner(private val svc: BotService) {
         }
 
         fun rows(): List<Row> {
-            val cands = s.nodes.filter { it.clickable && it.enabled && isWeb(it) }
+            // Certaines versions de PR.social exposent le texte de la carte sans marquer
+            // le nœud comme clickable. On lit donc les nœuds visibles, puis on touche
+            // leur centre (comme pour les boutons web) au lieu d'exiger clickable=true.
+            val cands = s.nodes.filter { it.enabled && isWeb(it) && it.w > 20 && it.h > 10 }
                 .map { it to s.subNorm(it.idx) }
                 .filter { (_, st) -> st.length in 12..260 && Tasks.type(st) != null && rx("places?\\s*:|\\$\\s*\\d").containsMatchIn(st) }
             val ids = cands.map { it.first.idx }.toSet()
@@ -397,8 +400,18 @@ private class Runner(private val svc: BotService) {
     }
 
     private suspend fun clickSuivante(): Boolean {
+        val before = page()?.s?.allText()?.hashCode()
         if (!clickBtn(RX_SUIVANTE, "Tâche suivante", 3000)) return false
-        delay(500)
+        val end = now() + 5000
+        while (now() < end) {
+            val pg = page()
+            if (pg != null) {
+                val changed = pg.s.allText().hashCode() != before
+                if (changed || pg.rows().isNotEmpty() || pg.panelInfo() != null) break
+            }
+            delay(150)
+            waitIfPaused()
+        }
         return true
     }
 
@@ -1033,15 +1046,41 @@ private class Runner(private val svc: BotService) {
         return false
     }
 
-    /** Message « tâche en cours » : on cherche le bouton Continuer et on le touche. */
+    /**
+     * PR.social peut afficher une nouvelle fiche avec l'avertissement
+     * « Vous avez une autre tâche en cours ». Ce n'est pas une tâche à démarrer :
+     * on ferme cette fiche (X), puis on reprend la bannière « Tâche en cours ».
+     */
     private suspend fun continueIfInProgress(): Boolean {
-        val pg = page() ?: return false
-        if (pg.find(RX_COMMENCER) != null || pg.find(RX_VERIFIER) != null || pg.find(RX_SUIVANTE) != null) return false
-        if (!RX_EN_COURS_MSG.containsMatchIn(Txt.norm(pg.s.allText()))) return false
-        val b = pg.find(RX_CONTINUER_LARGE, 30) ?: return false
-        Bot.log("Message « tâche en cours » : je touche Continuer.", 0)
-        click(b)
-        delay(800)
+        var pg = page() ?: return false
+        val text = Txt.norm(pg.s.allText())
+        val conflict = rx(
+            "vous avez une autre t[âa]che en cours|terminez la t[âa]che|another task in progress|finish the task"
+        ).containsMatchIn(text)
+        val inProgress = RX_EN_COURS_MSG.containsMatchIn(text)
+        if (!conflict && !inProgress) return false
+
+        // Le panneau de la nouvelle tâche masque la bannière. Fermer uniquement son X.
+        if (conflict) {
+            val close = pg.find(rx("^\\s*[x×✕✖]\\s*$"), 12)
+            if (close != null && close.cy > svc.screenH * 0.30) {
+                Bot.log("Une autre tâche est déjà en cours : je ferme la nouvelle fiche.", 0)
+                click(close)
+                delay(500)
+                pg = page() ?: return false
+            }
+        }
+
+        val banner = pg.find(RX_CONTINUER, 30)
+            ?: pg.find(RX_CONTINUER_LARGE, 30)
+            ?: return false
+        val card = pg.bannerCard(banner)
+        if (card.isNotEmpty() && !rx("t[âa]che en cours|continue|reprendre").containsMatchIn(card)) {
+            return false
+        }
+        Bot.log("Tâche déjà en cours : je touche Continuer dans la bannière.", 0)
+        if (!click(banner)) return false
+        waitSnap(5000, 150) { Page(it).panelInfo() != null || Page(it).find(RX_VERIFIER) != null }
         return true
     }
 
@@ -1249,7 +1288,7 @@ private class Runner(private val svc: BotService) {
                 Bot.log("Tâche déjà prise : on passe à la suivante.", 0)
                 closePanel()
             } else if (pg.find(RX_COMMENCER) != null || pg.find(RX_VERIFIER) != null || pg.find(RX_CONTINUER) != null) {
-                if (Tasks.estValide(pi.panel)) {
+                if (pi.panel.type != null && (pi.panel.liens.isNotEmpty() || pg.find(RX_COMMENCER) != null)) {
                     val enCours = (pg.find(RX_CONTINUER) != null || pg.find(RX_VERIFIER) != null) && pg.find(RX_COMMENCER) == null
                     Bot.log("Panneau lu : " + Tasks.decrire(pi.panel), 0)
                     return Mission(null, null, enCours, pi.panel)
@@ -1320,8 +1359,8 @@ private class Runner(private val svc: BotService) {
                 closePanel()
                 continue
             }
-            if (p.liens.isEmpty()) {
-                Bot.log("Tâche sans lien exploitable, sautée : ${pseudo ?: row.id.take(30)}", 2)
+            if (p.liens.isEmpty() && pg.find(RX_COMMENCER) == null) {
+                Bot.log("Lien absent et aucun bouton Commencer : fiche relue, sans ouvrir Instagram.", 2)
                 ignorees.add(row.id)
                 closePanel()
                 continue
