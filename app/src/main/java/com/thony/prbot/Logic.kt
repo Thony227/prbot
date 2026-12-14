@@ -264,7 +264,8 @@ object Tasks {
     fun estValide(p: Panel?): Boolean {
         if (p == null) return true
         if (p.placesVides) return false
-        return p.type != null && p.liens.isNotEmpty()
+        // Avant « Commencer », le lien n'est volontairement pas encore visible.
+        return p.type != null
     }
 
     fun construireActions(p: Panel?): List<Act> {
