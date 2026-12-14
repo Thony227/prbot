@@ -84,7 +84,7 @@ object Engine {
     }
 }
 
-private enum class Res { OK, FAIL, SKIP, NONE, LOGIN, BLOCKED }
+private enum class Res { OK, FAIL, SKIP, NONE, LOGIN, BLOCKED, REVIEW }
 
 private class Mission(val id: String?, val pseudo: String?, val enCours: Boolean, val panel: Panel)
 
@@ -126,6 +126,7 @@ private class Runner(private val svc: BotService) {
     private var limiteGlobale = 0L
     private val hourStamps = ArrayDeque<Long>()
     private var echecsEnCours = 0
+    private val detectees = HashSet<String>()
     private var bannerIgnoreUntil = 0L
     private var lastDebug = 0L
     private var lastAutoDump = 0L
@@ -174,6 +175,7 @@ private class Runner(private val svc: BotService) {
 
     /** Pause aléatoire (secondes), mise à l'échelle par le profil de vitesse. */
     private suspend fun pause(min: Double, max: Double = min) {
+        Bot.setLed(Led.WAIT, 300)
         val s = (if (max > min) Random.nextDouble(min, max) else min) * cfg.speed
         delay((s * 1000).toLong().coerceAtLeast(40))
         waitIfPaused()
@@ -195,6 +197,7 @@ private class Runner(private val svc: BotService) {
     private suspend fun waitSnap(timeoutMs: Long, stepMs: Long = 120, cond: (Snap) -> Boolean): Snap? {
         val end = now() + timeoutMs
         while (now() < end) {
+            Bot.awaitResume()
             val s = svc.snap()
             if (s != null && cond(s)) return s
             delay(stepMs)
@@ -384,6 +387,8 @@ private class Runner(private val svc: BotService) {
     }
 
     private suspend fun page(): Page? {
+        Bot.awaitResume()
+        Bot.setLed(Led.READ)
         val s = svc.snap() ?: return null
         if (s.pkg == ig || s.pkg == own) return null
         return Page(s)
@@ -656,6 +661,9 @@ private class Runner(private val svc: BotService) {
                         pause(0.5, 1.0)
                     }
                 }
+                Res.REVIEW -> {
+                    pause(0.1, 0.3)
+                }
                 Res.SKIP -> {
                     stat { it.copy(skipped = it.skipped + 1) }
                     pause(0.1, 0.3)
@@ -666,7 +674,7 @@ private class Runner(private val svc: BotService) {
                     blocages = 0
                     valides++
                     Bot.log("Tâche validée (#$valides).", 1)
-                    if (valides % cfg.pauseEvery == 0) {
+                    if (cfg.pauseEvery > 0 && valides % cfg.pauseEvery == 0) {
                         longPause("Palier de $valides tâches", cfg.longPauseMin.toDouble(), cfg.longPauseMax.toDouble().coerceAtLeast(cfg.longPauseMin + 1.0))
                     } else {
                         pause(cfg.betweenMin / 10.0, maxOf(cfg.betweenMax, cfg.betweenMin) / 10.0)
@@ -773,6 +781,7 @@ private class Runner(private val svc: BotService) {
         val box = ProofBox(panel.preuve)
         if (box.need && android.os.Build.VERSION.SDK_INT < 30) {
             Bot.log("Tâche avec capture d'écran : il faut Android 11 ou plus, sautée.", 2)
+            stat { it.copy(review = it.review + 1) }
             mission.id?.let { ignorees.add(it) }
             closePanel()
             return Res.SKIP
@@ -792,6 +801,7 @@ private class Runner(private val svc: BotService) {
                 echecsEnCours++
                 if (echecsEnCours >= 3) {
                     Bot.log("Tâche en cours impossible à terminer 3 fois : annulation.", 2)
+                    stat { it.copy(review = it.review + 1) }
                     bannerIgnoreUntil = now() + 180_000
                     echecsEnCours = 0
                     abandon(annuler = true)
@@ -815,12 +825,15 @@ private class Runner(private val svc: BotService) {
         if (pg.find(RX_COMMENCER) != null) {
             status("Démarrage de la tâche")
             if (!clickCommencer()) return echec()
+            stat { it.copy(started = it.started + 1) }
             attente = cfg.linkWait * 100L + 3000
         } else if (pg.find(RX_VERIFIER) != null) {
             enCours = true
+            stat { it.copy(started = it.started + 1) }
             attente = 5000
         } else if (pg.find(RX_CONTINUER) != null) {
             enCours = true
+            stat { it.copy(started = it.started + 1) }
             clickBtn(RX_CONTINUER, "Continuer (étape)")
             attente = 5000
         } else if (panel.liens.isEmpty()) {
@@ -948,6 +961,8 @@ private class Runner(private val svc: BotService) {
                 }
                 Bot.log("[7/9] Retour dans Chrome.", 0)
                 returnBrowser()
+                // On attend que pr.social soit réellement prêt (fiche affichée), au lieu d'une pause fixe.
+                waitSnap(4000, 100) { Page(it).panelInfo() != null || Page(it).find(RX_SUIVANTE) != null }
                 delay(cfg.verifyDelay * 100L)
                 val p2 = page()?.panelInfo()?.panel
                 if (p2 != null) {
@@ -974,11 +989,18 @@ private class Runner(private val svc: BotService) {
 
             if (box.need && box.proof == null) {
                 Bot.log("Preuve demandée mais aucune capture disponible : tâche abandonnée.", 2)
+                stat { it.copy(review = it.review + 1) }
                 return echec()
             }
             status("Vérification")
+            Bot.setLed(Led.ACT, 1500)
             when (verify(box)) {
                 "prise" -> return Res.SKIP
+                "incertain" -> {
+                    stat { it.copy(review = it.review + 1) }
+                    for (a in actions) if (!a.href.startsWith("tap:")) Mem.memoriser(a.href)
+                    return Res.REVIEW
+                }
                 "ok" -> {
                     for (a in actions) if (!a.href.startsWith("tap:")) Mem.memoriser(a.href)
                     echecsEnCours = 0
@@ -988,6 +1010,7 @@ private class Runner(private val svc: BotService) {
                             .find(panel.texte)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull() ?: 0.0
                         s.copy(ok = s.ok + 1, earned = s.earned + gain, byType = s.byType + (t to ((s.byType[t] ?: 0) + 1)))
                     }
+                    Bot.setLed(Led.OK, 1500)
                     return Res.OK
                 }
                 "suite" -> {
@@ -1419,8 +1442,8 @@ private class Runner(private val svc: BotService) {
                     if (apres == "etape") return "suite"
                     val pg = page()
                     if (pg != null && pg.panelInfo() == null && pg.find(RX_VERIFIER) == null) {
-                        Bot.log("Panneau fermé après la vérification : tâche validée.", 0)
-                        return "ok"
+                        Bot.log("Panneau fermé après Vérifier, sans confirmation de PR.SOCIAL : à vérifier (non comptée).", 2)
+                        return "incertain"
                     }
                     Bot.log("Vérification pas encore acceptée ($clics/3), nouvel essai…", 0)
                     delay(600)
@@ -1483,6 +1506,7 @@ private class Runner(private val svc: BotService) {
                 ignorees.add(row.id)
                 continue
             }
+            if (detectees.add(row.id)) stat { it.copy(detected = it.detected + 1) }
             if (typeBloque(type)) continue
             val pseudo = Regex("@[A-Za-z0-9._]+").find(row.text)?.value
             if (pseudo != null && !enCours && type == "follow" &&

@@ -127,16 +127,22 @@ class BotService : AccessibilityService() {
 
     /** Clic par l'API, sinon appui tactile au centre de l'élément. */
     suspend fun click(n: N): Boolean {
+        Bot.awaitResume()
+        Bot.setLed(Led.ACT, 700)
         if (clickNode(n)) return true
         return tap(n.cx, n.cy)
     }
 
     suspend fun tap(x: Int, y: Int, dur: Long = 60): Boolean {
+        Bot.awaitResume()
+        Bot.setLed(Led.ACT, 700)
         val p = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         return gesture(p, dur)
     }
 
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, dur: Long = 250): Boolean {
+        Bot.awaitResume()
+        Bot.setLed(Led.ACT, 500)
         val p = Path().apply {
             moveTo(x1.toFloat(), y1.toFloat())
             lineTo(x2.toFloat(), y2.toFloat())
@@ -145,6 +151,7 @@ class BotService : AccessibilityService() {
     }
 
     suspend fun doubleTap(x: Int, y: Int): Boolean {
+        Bot.awaitResume()
         val p1 = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         val p2 = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         val g = GestureDescription.Builder()
@@ -318,7 +325,40 @@ class BotService : AccessibilityService() {
 /** Capture de preuve enregistrée dans la galerie. */
 class Proof(val uri: Uri, val name: String)
 
-/** Pastille flottante : état + bouton Pause/Reprise + bouton Stop. Garde aussi l'écran allumé. */
+/** Icône dessinée (pas d'emoji) : pause, lecture, stop. */
+class GlyphView(ctx: Context, var kind: Int) : View(ctx) {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+
+    override fun onMeasure(w: Int, h: Int) {
+        val d = (28 * resources.displayMetrics.density).toInt()
+        setMeasuredDimension(d, d)
+    }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val m = w * 0.28f
+        when (kind) {
+            0 -> { // pause
+                val bw = w * 0.16f
+                c.drawRoundRect(m, m, m + bw, h - m, 3f, 3f, paint)
+                c.drawRoundRect(w - m - bw, m, w - m, h - m, 3f, 3f, paint)
+            }
+            1 -> { // lecture
+                val p = Path().apply {
+                    moveTo(m + w * 0.04f, m)
+                    lineTo(w - m + w * 0.04f, h / 2)
+                    lineTo(m + w * 0.04f, h - m)
+                    close()
+                }
+                c.drawPath(p, paint)
+            }
+            else -> c.drawRoundRect(m, m, w - m, h - m, 4f, 4f, paint) // stop
+        }
+    }
+}
+
+/** Pastille flottante : témoin lumineux d'état + Pause/Reprise + Stop. Garde aussi l'écran allumé. */
 object Overlay {
     private var wm: WindowManager? = null
     private var root: LinearLayout? = null
@@ -328,18 +368,14 @@ object Overlay {
         withContext(Dispatchers.Main) { root?.alpha = if (hide) 0f else 1f }
     }
 
-    private fun button(svc: BotService, label: String, color: Int, onTap: () -> Unit): TextView =
-        TextView(svc).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            textSize = 17f
-            gravity = Gravity.CENTER
-            minWidth = 110
-            setPadding(26, 18, 26, 18)
-            background = GradientDrawable().apply {
-                cornerRadius = 50f
-                setColor(color)
-            }
+    private fun round(color: Int): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = 60f
+        setColor(color)
+    }
+
+    private fun glyphButton(svc: BotService, kind: Int, color: Int, onTap: () -> Unit): GlyphView =
+        GlyphView(svc, kind).apply {
+            background = round(color)
             setOnClickListener { onTap() }
         }
 
@@ -347,28 +383,37 @@ object Overlay {
         if (root != null) return
         try {
             val w = svc.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            val status = TextView(svc).apply {
-                text = "GhostPR"
-                setTextColor(0xFF00FF9C.toInt())
-                typeface = android.graphics.Typeface.MONOSPACE
-                textSize = 12f
-                setPadding(10, 0, 18, 0)
+            val d = svc.resources.displayMetrics.density
+            val led = View(svc).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Led.IDLE.argb)
+                    setStroke(3, 0x66FFFFFF)
+                }
             }
-            val pauseBtn = button(svc, "⏸", 0xFF8A6A00.toInt()) {
+            val label = TextView(svc).apply {
+                text = "KALÉIDOSCOPE"
+                setTextColor(0xFFFFE9E9.toInt())
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                textSize = 11f
+                setPadding((8 * d).toInt(), 0, (10 * d).toInt(), 0)
+            }
+            val pauseBtn = glyphButton(svc, 0, 0xFF8A6A00.toInt()) {
                 if (Bot.running.value) Engine.togglePause()
             }
-            val stopBtn = button(svc, "■", 0xFFA01830.toInt()) { Engine.stop() }
+            val stopBtn = glyphButton(svc, 2, 0xFFA01830.toInt()) { Engine.stop() }
             val box = LinearLayout(svc).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(22, 12, 14, 12)
+                setPadding((12 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt())
                 background = GradientDrawable().apply {
                     cornerRadius = 80f
-                    setColor(0xEE03070A.toInt())
-                    setStroke(3, 0xFF00FF9C.toInt())
+                    setColor(0xEE0B0205.toInt())
+                    setStroke(3, 0xFFB3122B.toInt())
                 }
-                addView(status)
-                addView(pauseBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = 10 })
+                addView(led, LinearLayout.LayoutParams((18 * d).toInt(), (18 * d).toInt()))
+                addView(label)
+                addView(pauseBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * d).toInt() })
                 addView(stopBtn)
             }
             val lp = WindowManager.LayoutParams(
@@ -389,14 +434,27 @@ object Overlay {
             root = box
             scope = ui
             ui.launch {
-                combine(Bot.running, Bot.paused, Bot.stats, Cfg.state) { run, pau, st, cfg ->
-                    Triple(Triple(run, pau, st), cfg.overlay, 0)
-                }.collect { (a, show, _) ->
-                    val (run, pau, st) = a
-                    box.visibility = if (show && (run || pau)) View.VISIBLE else View.GONE
-                    status.text = "${st.ok}✓ ${st.fail}✗"
-                    pauseBtn.text = if (pau) "▶" else "⏸"
+                combine(Bot.running, Bot.paused, Bot.stats, Bot.led, Cfg.state) { run, pau, st, l, cfg ->
+                    arrayOf<Any>(run, pau, st, l, cfg.overlay)
+                }.collect { a ->
+                    val run = a[0] as Boolean
+                    val pau = a[1] as Boolean
+                    val st = a[2] as Stats
+                    val l = if (pau) Led.PAUSE else if (!run) Led.IDLE else a[3] as Led
+                    val show = a[4] as Boolean
+                    box.visibility = if (show && run) View.VISIBLE else View.GONE
+                    (led.background as? GradientDrawable)?.setColor(l.argb)
+                    label.text = "${l.label}  ${st.ok}/${st.ok + st.fail}"
+                    pauseBtn.kind = if (pau) 1 else 0
+                    pauseBtn.invalidate()
                     (pauseBtn.background as? GradientDrawable)?.setColor(if (pau) 0xFF0F7A3A.toInt() else 0xFF8A6A00.toInt())
+                }
+            }
+            // Le témoin doit aussi se remettre à « lecture/inactif » quand rien ne le met à jour.
+            ui.launch {
+                while (true) {
+                    kotlinx.coroutines.delay(1500)
+                    if (Bot.running.value && Bot.led.value != Led.IDLE) Bot.setLed(Led.READ)
                 }
             }
         } catch (e: Throwable) {

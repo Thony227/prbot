@@ -79,19 +79,21 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Palette "terminal" : fond quasi noir, vert néon, cyan, magenta. */
+/** Palette « kaléidoscope » : noir profond, rouge sang, cendre. Les noms de couleurs sont conservés. */
 object C {
-    val bg = Color(0xFF03070A)
-    val surface = Color(0xFF08110F)
-    val surface2 = Color(0xFF0E1D19)
-    val line = Color(0xFF14503F)
-    val green = Color(0xFF00FF9C)
-    val cyan = Color(0xFF00E5FF)
-    val magenta = Color(0xFFFF2E88)
+    val bg = Color(0xFF080305)
+    val surface = Color(0xFF12080B)
+    val surface2 = Color(0xFF1C0D11)
+    val line = Color(0xFF5A1420)
+    val green = Color(0xFFE5243B)    // accent principal (rouge sang)
+    val cyan = Color(0xFFFF7A59)     // accent secondaire (braise)
+    val magenta = Color(0xFFB5179E)
     val amber = Color(0xFFFFB800)
     val red = Color(0xFFFF4D4D)
-    val text = Color(0xFFCFFFEA)
-    val dim = Color(0xFF5F8F7F)
+    val ok = Color(0xFF2ECC71)       // réussite
+    val blue = Color(0xFF2F8BFF)     // lecture
+    val text = Color(0xFFF3E3E5)
+    val dim = Color(0xFF9A7D82)
 }
 
 private val Mono = FontFamily.Monospace
@@ -125,14 +127,16 @@ fun AppRoot() {
             Column(Modifier.background(C.surface)) {
                 Box(Modifier.fillMaxWidth().height(1.dp).background(C.line))
                 Row(Modifier.fillMaxWidth()) {
-                    listOf("~/home", "logs", "config", "tools").forEachIndexed { i, label ->
+                    listOf("~/home" to Ico.HOME, "logs" to Ico.LOG, "config" to Ico.CONFIG, "tools" to Ico.TOOLS).forEachIndexed { i, (label, ico) ->
                         val sel = tab == i
                         Column(
                             Modifier.weight(1f).clickable { tab = i }.padding(vertical = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
+                            GIcon(ico, if (sel) C.green else C.dim, 20.dp)
+                            Spacer(Modifier.height(2.dp))
                             Text(
-                                (if (sel) "> " else "") + label,
+                                label,
                                 color = if (sel) C.green else C.dim,
                                 fontSize = 13.sp,
                                 fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
@@ -164,7 +168,7 @@ fun Scanlines() {
         val step = 4.dp.toPx()
         var y = 0f
         while (y < size.height) {
-            drawLine(Color(0x0800FF9C), Offset(0f, y), Offset(size.width, y), 1f)
+            drawLine(Color(0x08E5243B), Offset(0f, y), Offset(size.width, y), 1f)
             y += step
         }
     }
@@ -175,6 +179,88 @@ fun Cursor(color: Color = C.green, size: TextUnit = 24.sp) {
     val t = rememberInfiniteTransition(label = "cur")
     val a by t.animateFloat(0f, 1f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "a")
     Text("_", color = color.copy(alpha = if (a > 0.5f) 1f else 0f), fontSize = size, fontWeight = FontWeight.Black)
+}
+
+/** Icônes dessinées (aucun emoji). */
+enum class Ico { HOME, LOG, CONFIG, TOOLS, PLAY, PAUSE, STOP, CHECK, CROSS }
+
+@Composable
+fun GIcon(kind: Ico, color: Color, size: androidx.compose.ui.unit.Dp = 18.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.11f
+        val st = Stroke(width = sw, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+        when (kind) {
+            Ico.PLAY -> drawPath(androidx.compose.ui.graphics.Path().apply {
+                moveTo(w * 0.28f, h * 0.18f); lineTo(w * 0.82f, h * 0.5f); lineTo(w * 0.28f, h * 0.82f); close()
+            }, color)
+            Ico.PAUSE -> {
+                drawRoundRect(color, Offset(w * 0.22f, h * 0.18f), Size(w * 0.2f, h * 0.64f), androidx.compose.ui.geometry.CornerRadius(2f))
+                drawRoundRect(color, Offset(w * 0.58f, h * 0.18f), Size(w * 0.2f, h * 0.64f), androidx.compose.ui.geometry.CornerRadius(2f))
+            }
+            Ico.STOP -> drawRoundRect(color, Offset(w * 0.2f, h * 0.2f), Size(w * 0.6f, h * 0.6f), androidx.compose.ui.geometry.CornerRadius(3f))
+            Ico.CHECK -> drawPath(androidx.compose.ui.graphics.Path().apply {
+                moveTo(w * 0.18f, h * 0.55f); lineTo(w * 0.42f, h * 0.78f); lineTo(w * 0.84f, h * 0.24f)
+            }, color, style = st)
+            Ico.CROSS -> {
+                drawLine(color, Offset(w * 0.22f, h * 0.22f), Offset(w * 0.78f, h * 0.78f), sw, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.78f, h * 0.22f), Offset(w * 0.22f, h * 0.78f), sw, StrokeCap.Round)
+            }
+            Ico.HOME -> {
+                drawPath(androidx.compose.ui.graphics.Path().apply {
+                    moveTo(w * 0.12f, h * 0.5f); lineTo(w * 0.5f, h * 0.16f); lineTo(w * 0.88f, h * 0.5f)
+                    moveTo(w * 0.24f, h * 0.44f); lineTo(w * 0.24f, h * 0.84f); lineTo(w * 0.76f, h * 0.84f); lineTo(w * 0.76f, h * 0.44f)
+                }, color, style = st)
+            }
+            Ico.LOG -> for (k in 0..2) {
+                val y = h * (0.26f + k * 0.24f)
+                drawLine(color, Offset(w * 0.16f, y), Offset(w * 0.84f - (if (k == 2) w * 0.3f else 0f), y), sw, StrokeCap.Round)
+            }
+            Ico.CONFIG -> for (k in 0..2) {
+                val y = h * (0.24f + k * 0.26f)
+                drawLine(color, Offset(w * 0.12f, y), Offset(w * 0.88f, y), sw * 0.7f, StrokeCap.Round)
+                drawCircle(color, w * 0.1f, Offset(w * (0.3f + 0.22f * ((k * 2 + 1) % 3)), y))
+            }
+            Ico.TOOLS -> {
+                drawCircle(color, w * 0.26f, Offset(w * 0.4f, h * 0.4f), style = st)
+                drawLine(color, Offset(w * 0.58f, h * 0.58f), Offset(w * 0.86f, h * 0.86f), sw * 1.3f, StrokeCap.Round)
+            }
+        }
+    }
+}
+
+/** Logo original : œil de kaléidoscope à six lames, sans rapport avec un personnage ou un symbole existant. */
+@Composable
+fun Emblem(size: androidx.compose.ui.unit.Dp = 36.dp, spin: Boolean = false) {
+    val t = rememberInfiniteTransition(label = "emb")
+    val a by t.animateFloat(0f, 360f, infiniteRepeatable(tween(16000, easing = LinearEasing)), label = "ea")
+    Canvas(Modifier.size(size)) {
+        val c = center
+        val r = this.size.minDimension / 2f
+        drawCircle(C.line, r * 0.98f, c, style = Stroke(width = 1.5.dp.toPx()))
+        rotate(if (spin) a else 0f, c) {
+            for (layer in 0..1) {
+                val rr = if (layer == 0) 0.92f else 0.6f
+                val off = if (layer == 0) 0f else 30f
+                for (k in 0 until 6) {
+                    val ang = Math.toRadians((k * 60.0 + off - 90.0))
+                    val l = Math.toRadians((k * 60.0 + off - 90.0 - 30.0))
+                    val rg = Math.toRadians((k * 60.0 + off - 90.0 + 30.0))
+                    val tip = Offset(c.x + (r * rr * Math.cos(ang)).toFloat(), c.y + (r * rr * Math.sin(ang)).toFloat())
+                    val p1 = Offset(c.x + (r * rr * 0.5 * Math.cos(l)).toFloat(), c.y + (r * rr * 0.5 * Math.sin(l)).toFloat())
+                    val p2 = Offset(c.x + (r * rr * 0.5 * Math.cos(rg)).toFloat(), c.y + (r * rr * 0.5 * Math.sin(rg)).toFloat())
+                    val inner = Offset(c.x + (r * 0.16 * Math.cos(ang)).toFloat(), c.y + (r * 0.16 * Math.sin(ang)).toFloat())
+                    drawPath(androidx.compose.ui.graphics.Path().apply {
+                        moveTo(inner.x, inner.y); lineTo(p1.x, p1.y); lineTo(tip.x, tip.y); lineTo(p2.x, p2.y); close()
+                    }, if (layer == 0) C.green else C.line)
+                }
+            }
+        }
+        drawCircle(C.bg, r * 0.26f, c)
+        drawCircle(C.green, r * 0.26f, c, style = Stroke(width = 1.5.dp.toPx()))
+        drawCircle(C.green, r * 0.1f, c)
+    }
 }
 
 // ============================================================================ briques
@@ -191,12 +277,19 @@ fun TermBox(title: String, accent: Color = C.green, modifier: Modifier = Modifie
 }
 
 @Composable
-fun TermButton(label: String, color: Color = C.green, enabled: Boolean = true, onClick: () -> Unit) {
+fun TermButton(label: String, color: Color = C.green, enabled: Boolean = true, icon: Ico? = null, onClick: () -> Unit) {
     val c = if (enabled) color else C.dim
-    Box(
+    Row(
         Modifier.clip(sharp).background(c.copy(alpha = 0.10f)).border(1.dp, c.copy(alpha = 0.8f), sharp)
             .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
-    ) { Text("[ $label ]", color = c, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            GIcon(icon, c, 16.dp)
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(label, color = c, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
 }
 
 @Composable
@@ -270,11 +363,14 @@ fun HomeScreen() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text("> GHOSTPR", fontSize = 26.sp, fontWeight = FontWeight.Black, color = C.green)
-                    Cursor()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Emblem(40.dp, spin = running && !paused)
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("KALÉIDOSCOPE", fontSize = 22.sp, fontWeight = FontWeight.Black, color = C.green)
+                        Text("pr.social / instagram  -  autopilot", fontSize = 11.sp, color = C.dim)
+                    }
                 }
-                Text("pr.social × instagram :: autopilot v1.1", fontSize = 11.sp, color = C.dim)
             }
             Tag(if (serviceOn) "SERVICE:ON" else "SERVICE:OFF", if (serviceOn) C.green else C.red)
         }
@@ -307,7 +403,7 @@ fun HomeScreen() {
         if (running) {
             Spacer(Modifier.height(10.dp))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                TermButton(if (paused) "RESUME" else "PAUSE", C.amber) { Engine.togglePause() }
+                TermButton(if (paused) "REPRENDRE" else "PAUSE", C.amber, icon = if (paused) Ico.PLAY else Ico.PAUSE) { Engine.togglePause() }
             }
         }
 
@@ -318,11 +414,17 @@ fun HomeScreen() {
 
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Metric("OK", stats.ok.toString(), C.green, Modifier.weight(1f))
-            Metric("FAIL", stats.fail.toString(), C.red, Modifier.weight(1f))
-            Metric("SKIP", stats.skipped.toString(), C.amber, Modifier.weight(1f))
-            Metric("UPTIME", if (stats.startedAt > 0 && running) fmtDur(tick - stats.startedAt) else "--:--", C.cyan, Modifier.weight(1f))
+            Metric("DETECTEES", stats.detected.toString(), C.blue, Modifier.weight(1f))
+            Metric("COMMENCEES", stats.started.toString(), C.amber, Modifier.weight(1f))
+            Metric("VALIDEES", stats.ok.toString(), C.ok, Modifier.weight(1f))
         }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Metric("ECHECS", stats.fail.toString(), C.red, Modifier.weight(1f))
+            Metric("A VERIFIER", stats.review.toString(), C.cyan, Modifier.weight(1f))
+            Metric("UPTIME", if (stats.startedAt > 0 && running) fmtDur(tick - stats.startedAt) else "--:--", C.dim, Modifier.weight(1f))
+        }
+        Text("validee = confirmee par PR.SOCIAL ; sautees : ${stats.skipped}", color = C.dim, fontSize = 10.sp, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
         Text("gains estimes cette session : $" + "%.4f".format(stats.earned), color = C.green, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         Spacer(Modifier.height(10.dp))
@@ -382,9 +484,9 @@ fun HomeScreen() {
 fun SetupCard(ctx: Context) {
     TermBox("setup requis", C.amber) {
         Text(
-            "GhostPR doit pouvoir lire l'ecran et toucher a ta place.\n\n" +
-                "Reglages > Accessibilite > Applications installees > GhostPR > Activer.\n\n" +
-                "Si l'option est grisee : Reglages > Applications > GhostPR > ⋮ > \"Autoriser les parametres restreints\", puis recommence.",
+            "Kaleidoscope doit pouvoir lire l'ecran et toucher a ta place.\n\n" +
+                "Reglages > Accessibilite > Applications installees > Kaleidoscope > Activer.\n\n" +
+                "Si l'option est grisee : Reglages > Applications > Kaleidoscope > menu des 3 points > \"Autoriser les parametres restreints\", puis recommence.",
             color = C.dim, fontSize = 12.sp, lineHeight = 18.sp,
         )
         Spacer(Modifier.height(10.dp))
@@ -449,7 +551,16 @@ fun PowerButton(running: Boolean, paused: Boolean, serviceOn: Boolean, onClick: 
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(label, color = accent, fontSize = 30.sp, fontWeight = FontWeight.Black)
+            GIcon(
+                when {
+                    !serviceOn -> Ico.CONFIG
+                    running && paused -> Ico.PAUSE
+                    running -> Ico.STOP
+                    else -> Ico.PLAY
+                },
+                accent, 34.dp,
+            )
+            Text(label, color = accent, fontSize = 26.sp, fontWeight = FontWeight.Black)
             Text(
                 when {
                     !serviceOn -> "service off"
@@ -476,7 +587,7 @@ fun JournalScreen() {
     Column(Modifier.fillMaxSize().padding(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("> logs", fontSize = 20.sp, fontWeight = FontWeight.Black, color = C.green, modifier = Modifier.weight(1f))
-            TermButton("COPY", C.cyan) { copyText(ctx, "GhostPR journal", CrashLog.readLog().ifEmpty { logs.joinToString("\n") { it.msg } }) }
+            TermButton("COPY", C.cyan) { copyText(ctx, "Kaleidoscope journal", CrashLog.readLog().ifEmpty { logs.joinToString("\n") { it.msg } }) }
             Spacer(Modifier.width(6.dp))
             TermButton("SHARE", C.cyan) { shareText(ctx, CrashLog.readLog().ifEmpty { logs.joinToString("\n") { it.msg } }) }
             Spacer(Modifier.width(6.dp))
@@ -568,7 +679,7 @@ fun SettingsScreen() {
 
         TermBox("limites", C.amber) {
             SliderRow("max actions / heure", cfg.maxPerHour, 20, 220) { v -> Cfg.update { it.copy(maxPerHour = v) } }
-            SliderRow("pause longue toutes les N taches", cfg.pauseEvery, 3, 40) { v -> Cfg.update { it.copy(pauseEvery = v) } }
+            SliderRow("pause longue toutes les N taches (0 = jamais)", cfg.pauseEvery, 0, 100) { v -> Cfg.update { it.copy(pauseEvery = v) } }
             SliderRow("pause longue min (s)", cfg.longPauseMin, 5, 120) { v ->
                 Cfg.update { it.copy(longPauseMin = v, longPauseMax = maxOf(it.longPauseMax, v + 1)) }
             }
@@ -728,7 +839,7 @@ fun ToolsScreen() {
 
         TermBox("dump ecran (diagnostic)", C.cyan) {
             Text(
-                "Capture ce que GhostPR lit a l'ecran (arbre d'accessibilite). Lance un dump, puis ouvre en quelques " +
+                "Capture ce que Kaleidoscope lit a l'ecran (arbre d'accessibilite). Lance un dump, puis ouvre en quelques " +
                     "secondes la page voulue (pr.social avec une tache ouverte, ou un profil / une publication Instagram). " +
                     "Le resultat est copie : colle-le dans la conversation.",
                 color = C.dim, fontSize = 11.sp, lineHeight = 16.sp,
@@ -743,7 +854,7 @@ fun ToolsScreen() {
                 TermButton("COPY LAST", C.green) {
                     val f = java.io.File(ctx.filesDir, "dump.txt")
                     if (f.exists()) {
-                        copyText(ctx, "GhostPR diagnostic", f.readText())
+                        copyText(ctx, "Kaleidoscope diagnostic", f.readText())
                         dumpInfo = "${f.length()} octets copies"
                     } else dumpInfo = "aucun dump"
                 }
@@ -772,7 +883,7 @@ fun ToolsScreen() {
 
         TermBox("about", C.green) {
             Text(
-                "GhostPR 1.0 :: service d'accessibilite Android.\n" +
+                "Kaleidoscope 1.0 :: service d'accessibilite Android.\n" +
                     "Donnees 100% locales.\n" +
                     "# Instagram peut limiter un compte qui agit trop vite : garde des limites raisonnables.",
                 color = C.dim, fontSize = 11.sp, lineHeight = 16.sp,

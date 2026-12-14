@@ -15,7 +15,10 @@ import java.util.Locale
 data class LogLine(val t: Long, val level: Int, val msg: String)
 
 data class Stats(
-    val ok: Int = 0,
+    val detected: Int = 0,   // tâches repérées dans la liste
+    val started: Int = 0,    // « Commencer » touché (ou tâche en cours reprise)
+    val review: Int = 0,     // tâches à vérifier / intervention nécessaire
+    val ok: Int = 0,         // confirmées par PR.SOCIAL
     val fail: Int = 0,
     val skipped: Int = 0,
     val blocks: Int = 0,
@@ -25,8 +28,35 @@ data class Stats(
     val earned: Double = 0.0,
 )
 
+/** Témoin lumineux de la bulle flottante. */
+enum class Led(val argb: Int, val label: String, val prio: Int) {
+    IDLE(0xFF7A7A7A.toInt(), "INACTIF", 0),
+    READ(0xFF2F8BFF.toInt(), "LECTURE", 1),
+    WAIT(0xFFFF8A1F.toInt(), "ATTENTE", 2),
+    ACT(0xFFFFD23F.toInt(), "ACTION", 3),
+    OK(0xFF2ECC71.toInt(), "VALIDÉ", 4),
+    ERR(0xFFFF3B3B.toInt(), "ERREUR", 5),
+    PAUSE(0xFF9A9A9A.toInt(), "PAUSE", 6),
+}
+
 /** État partagé entre le moteur, le service et l'interface. */
 object Bot {
+    val led = MutableStateFlow(Led.IDLE)
+    @Volatile private var ledUntil = 0L
+
+    /** Change le témoin ; un état plus important reste affiché pendant [holdMs]. */
+    fun setLed(l: Led, holdMs: Long = 0L) {
+        val now = System.currentTimeMillis()
+        if (now < ledUntil && l.prio < led.value.prio) return
+        led.value = l
+        ledUntil = now + holdMs
+    }
+
+    /** Bloque tant que le bot est en pause (appelé avant chaque geste et chaque lecture). */
+    suspend fun awaitResume() {
+        while (paused.value && running.value) kotlinx.coroutines.delay(120)
+    }
+
     val running = MutableStateFlow(false)
     val paused = MutableStateFlow(false)
     val serviceOn = MutableStateFlow(false)
@@ -36,6 +66,11 @@ object Bot {
 
     /** level : 0 info, 1 succès, 2 avertissement, 3 erreur */
     fun log(msg: String, level: Int = 0) {
+        when (level) {
+            3 -> setLed(Led.ERR, 2500)
+            2 -> setLed(Led.WAIT, 800)
+            1 -> setLed(Led.OK, 1200)
+        }
         logs.update { (it + LogLine(System.currentTimeMillis(), level, msg)).takeLast(500) }
         CrashLog.appendLog(msg)
     }
@@ -44,18 +79,18 @@ object Bot {
 data class Config(
     val speedPct: Int = 100,           // 100 = normal ; plus grand = plus rapide
     // Attentes (en dixièmes de seconde)
-    val betweenMin: Int = 8,           // pause entre deux tâches
-    val betweenMax: Int = 18,
-    val startDelay: Int = 4,           // avant d'appuyer sur Commencer
+    val betweenMin: Int = 2,           // pause entre deux tâches
+    val betweenMax: Int = 5,
+    val startDelay: Int = 1,           // avant d'appuyer sur Commencer
     val linkWait: Int = 90,            // attente max du lien Instagram après Commencer
     val igLoadWait: Int = 180,         // attente max d'ouverture d'Instagram
-    val igSettle: Int = 3,             // pause une fois Instagram ouvert, avant d'agir
+    val igSettle: Int = 2,             // pause une fois Instagram ouvert, avant d'agir
     val actionMax: Int = 180,          // durée max d'une action Instagram (suivre)
-    val verifyDelay: Int = 4,          // pause au retour dans le navigateur, avant Vérifier
-    val refreshWait: Int = 40,         // délai entre deux actualisations quand il n'y a pas de tâche
+    val verifyDelay: Int = 2,          // pause au retour dans le navigateur, avant Vérifier
+    val refreshWait: Int = 30,         // délai entre deux actualisations quand il n'y a pas de tâche
     val pageLoadWait: Int = 150,       // attente max du chargement de pr.social
     val maxPerHour: Int = 120,
-    val pauseEvery: Int = 10,
+    val pauseEvery: Int = 0,           // 0 = aucune pause périodique (seule la limite imposée par PR.SOCIAL s'applique)
     val longPauseMin: Int = 15,
     val longPauseMax: Int = 30,
     val types: Set<String> = Tasks.ALL_TYPES.toSet(),
@@ -76,22 +111,25 @@ object Cfg {
     fun init(ctx: Context) {
         sp = ctx.getSharedPreferences("prbot_cfg", Context.MODE_PRIVATE)
         val d = Config()
+        // Version 2 : nouveaux délais rapides, plus de pause périodique artificielle.
+        val ancien = sp.getInt("cfgv", 0) < 2
+        fun t(k: String, def: Int) = if (ancien) def else sp.getInt(k, def)
         state.value = Config(
             speedPct = sp.getInt("speedPct", d.speedPct),
-            betweenMin = sp.getInt("betweenMin", d.betweenMin),
-            betweenMax = sp.getInt("betweenMax", d.betweenMax),
-            startDelay = sp.getInt("startDelay", d.startDelay),
+            betweenMin = t("betweenMin", d.betweenMin),
+            betweenMax = t("betweenMax", d.betweenMax),
+            startDelay = t("startDelay", d.startDelay),
             linkWait = sp.getInt("linkWait", d.linkWait),
             igLoadWait = sp.getInt("igLoadWait", d.igLoadWait),
-            igSettle = sp.getInt("igSettle", d.igSettle),
+            igSettle = t("igSettle", d.igSettle),
             actionMax = sp.getInt("actionMax", d.actionMax),
-            verifyDelay = sp.getInt("verifyDelay", d.verifyDelay),
-            refreshWait = sp.getInt("refreshWait", d.refreshWait),
+            verifyDelay = t("verifyDelay", d.verifyDelay),
+            refreshWait = t("refreshWait", d.refreshWait),
             pageLoadWait = sp.getInt("pageLoadWait", d.pageLoadWait),
             maxPerHour = sp.getInt("maxPerHour", d.maxPerHour),
-            pauseEvery = sp.getInt("pauseEvery", d.pauseEvery),
-            longPauseMin = sp.getInt("longPauseMin", d.longPauseMin),
-            longPauseMax = sp.getInt("longPauseMax", d.longPauseMax),
+            pauseEvery = t("pauseEvery", d.pauseEvery),
+            longPauseMin = t("longPauseMin", d.longPauseMin),
+            longPauseMax = t("longPauseMax", d.longPauseMax),
             types = sp.getStringSet("types", d.types)?.toSet() ?: d.types,
             testMode = sp.getBoolean("testMode", d.testMode),
             overlay = sp.getBoolean("overlay", d.overlay),
@@ -99,6 +137,7 @@ object Cfg {
             browser = sp.getString("browser", d.browser) ?: d.browser,
             siteUrl = sp.getString("siteUrl", d.siteUrl) ?: d.siteUrl,
         )
+        if (ancien) update { it }
     }
 
     fun update(f: (Config) -> Config) {
@@ -127,6 +166,7 @@ object Cfg {
             .putString("igPackage", c.igPackage)
             .putString("browser", c.browser)
             .putString("siteUrl", c.siteUrl)
+            .putInt("cfgv", 2)
             .apply()
     }
 }
