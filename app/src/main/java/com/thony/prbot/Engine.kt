@@ -111,6 +111,7 @@ private val RX_PICK_SOURCE = rx("^(images?|photos?|galerie|gallery|r[ée]cents?|
 private val RX_PICK_APP = rx("^(mes fichiers|my files|fichiers|files|documents|galerie|gallery|photos?)$")
 private val RX_ONCE = rx("^(une seule fois|just once|seulement cette fois)$")
 private val RX_NOT_THUMB = rx("appareil photo|camera|cam[ée]ra|parcourir|browse|dossier|folder|retour|navigate up|fermer|close|rechercher|search")
+private val RX_ECRAN_ERREUR = rx("une erreur|erreur survenue|r[ée]essayez|something went wrong|try again|session expir|veuillez patienter|please wait|trop de (requ[êe]tes|tentatives)|hors ligne|offline|aucune connexion|no connection|impossible de charger|failed to load")
 private val RX_EN_COURS_MSG = rx("(t[âa]che en cours|vous avez (d[ée]j[àa] )?une t[âa]che|terminez (d'abord )?(votre|la) t[âa]che|finish your current task|task in progress)")
 private val RX_AUTRE_RESEAU = rx("\\b(github|linkedin|tiktok|twitter|x \\(twitter\\)|youtube|facebook|telegram|spotify|snapchat|threads|pinterest|reddit|twitch|discord|soundcloud)\\b")
 
@@ -423,14 +424,7 @@ private class Runner(private val svc: BotService) {
         }
         // Le bouton n'est pas dans l'arbre d'accessibilité : on le cherche à l'écran par lecture de texte.
         if (ocrTap(re, label)) return true
-        // Écran illisible : « curseur » sur le gros bouton orange (Commencer / Vérifier / Tâche suivante).
-        val s = svc.snap()
-        if (s != null && s.pkg == browserPkg && Page(s).webCount() < 2 &&
-            rx("commencer|v[ée]rifier|t[âa]che suivante").containsMatchIn(label)
-        ) {
-            Bot.log("Écran illisible : curseur sur le bouton orange principal ('$label').", 2)
-            if (blindTapPrimary()) return true
-        }
+        // Jamais de clic à l'aveugle : si le bouton n'est ni dans l'arbre ni à l'écran, on ne touche à rien.
         Bot.log("Bouton '$label' introuvable.", 2)
         return false
     }
@@ -836,9 +830,57 @@ private class Runner(private val svc: BotService) {
 
     // ----------------------------------------------------------------- une tâche
 
+    private var inconnuDepuis = 0L
+
+    /** Message « déjà prise » : on actualise la page (même onglet) puis on cherche Continuer. */
+    private var dejaPrisN = 0
+
+    private suspend fun handleDejaPris() {
+        if (++dejaPrisN > 3) {
+            Bot.log("Le message « déjà prise » persiste : je ferme la fiche et continue.", 2)
+            dejaPrisN = 0
+            closePanel()
+            return
+        }
+        Bot.log("PR.SOCIAL : tâche déjà prise → j'actualise la page puis je touche Continuer.", 0)
+        reloadSameTab()
+        delay(1200)
+        if (!continueIfInProgress(force = true)) Bot.log("Continuer pas trouvé après actualisation.", 2)
+    }
+
+    /**
+     * Garde-fou : un message que le bot ne sait pas traiter (déjà pris, erreur, chargement…) ne déclenche AUCUN clic.
+     * Il attend, relit l'écran, et actualise au bout de 15 s.
+     */
+    private suspend fun guardScreen(): Res? {
+        val pg = page() ?: return null
+        val txt = Txt.norm(pg.s.allText())
+        if (Tasks.dejaPrise(txt) && pg.find(RX_VERIFIER) == null) {
+            handleDejaPris()
+            return Res.REVIEW
+        }
+        if (!Tasks.dejaPrise(txt)) dejaPrisN = 0
+        if (RX_ECRAN_ERREUR.containsMatchIn(txt) && pg.find(RX_COMMENCER) == null && pg.find(RX_VERIFIER) == null) {
+            if (inconnuDepuis == 0L) {
+                inconnuDepuis = now()
+                Bot.log("Message à l'écran que je ne traite pas : je ne touche à rien, j'attends.", 2)
+            }
+            if (now() - inconnuDepuis > 15_000) {
+                Bot.log("Toujours le même message après 15 s : j'actualise la page.", 2)
+                reloadSameTab()
+                inconnuDepuis = 0L
+                delay(2000)
+            } else delay(1000)
+            return Res.REVIEW
+        }
+        inconnuDepuis = 0L
+        return null
+    }
+
     private suspend fun processOne(): Res {
         if (!ensureBrowser()) return Res.FAIL
         ensureTasksPage()
+        guardScreen()?.let { return it }
         if (!cfg.testMode) {
             val reprise = resumePending()
             if (reprise != null) return reprise
@@ -934,7 +976,9 @@ private class Runner(private val svc: BotService) {
                 "conflit" -> {
                     Bot.log("Une autre tâche est en cours : je la termine d'abord.", 0)
                     mission.id?.let { ignorees.add(it) }
-                    if (!continueIfInProgress()) closePanel()
+                    reloadSameTab()
+                    delay(1200)
+                    continueIfInProgress(force = true)
                     return Res.SKIP
                 }
                 "sans-lien" -> {
@@ -1271,17 +1315,17 @@ private class Runner(private val svc: BotService) {
      * « Vous avez une autre tâche en cours ». Ce n'est pas une tâche à démarrer :
      * on ferme cette fiche (X), puis on reprend la bannière « Tâche en cours ».
      */
-    private suspend fun continueIfInProgress(): Boolean {
+    private suspend fun continueIfInProgress(force: Boolean = false): Boolean {
         var pg = page() ?: return false
         val text = Txt.norm(pg.s.allText())
-        val rxConflit = rx("vous avez une autre t[âa]che en cours|terminez la t[âa]che|another task in progress|finish the task")
-        val conflict = rxConflit.containsMatchIn(text)
+        val rxConflit = rx("vous avez une autre t[âa]che en cours|terminez la t[âa]che|another task in progress|finish the task|d[ée]j[àa] pris cette t[âa]che")
+        val conflict = force || rxConflit.containsMatchIn(text)
         val inProgress = RX_EN_COURS_MSG.containsMatchIn(text)
         if (!conflict && !inProgress) return false
 
         // Le panneau de la nouvelle tâche masque la bannière : on ferme sa fiche avec le petit X
         // (au-dessus de « places restantes »), jamais avec « Tâche suivante ».
-        if (conflict) {
+        if (conflict && pg.panelInfo() != null) {
             val rxX = rx("^\\s*[x×✕✖]\\s*$")
             val rxFermer = rx("^\\s*(fermer|close|dismiss|annuler la s[ée]lection)\\s*$")
             val close = pg.s.nodes.firstOrNull {
@@ -1439,7 +1483,7 @@ private class Runner(private val svc: BotService) {
                 val pg = Page(s)
                 if (takenScreen(pg)) return "prise"
                 val txt = Txt.norm(s.allText())
-                if (rxConflit.containsMatchIn(txt)) return "conflit"
+                if (rxConflit.containsMatchIn(txt) || Tasks.dejaPrise(txt)) return "conflit"
                 val pi = pg.panelInfo()
                 if (pi != null) {
                     if (Tasks.placesVides(s.sub(pi.root), strict = false)) return "prise"
@@ -1592,8 +1636,8 @@ private class Runner(private val svc: BotService) {
         var pi = pg.panelInfo()
         if (pi != null) {
             if (Tasks.dejaPrise(pg.s.sub(pi.root))) {
-                Bot.log("Tâche déjà prise : on passe à la suivante.", 0)
-                closePanel()
+                handleDejaPris()
+                return null
             } else if (autreReseau(Txt.norm(pg.s.sub(pi.root)))) {
                 // Fiche d'un autre réseau (GitHub, LinkedIn, TikTok…) : jamais traitée. Si elle est déjà démarrée, on l'annule.
                 Bot.log("Fiche qui n'est pas Instagram : je l'ignore.", 2)
@@ -1667,10 +1711,9 @@ private class Runner(private val svc: BotService) {
             }
             val p = info.panel
             if (Tasks.dejaPrise(info.snap.sub(info.root))) {
-                Bot.log("Tâche déjà prise, sautée : ${pseudo ?: row.id.take(30)}", 0)
-                ignorees.add(row.id)
-                closePanel()
-                continue
+                Bot.log("Tâche déjà prise : ${pseudo ?: row.id.take(30)}", 0)
+                handleDejaPris()
+                return null
             }
             val pgFiche = Page(info.snap)
             if (p.liens.isEmpty() && pgFiche.find(RX_COMMENCER) == null && pgFiche.find(RX_VERIFIER) == null && pgFiche.find(RX_CONTINUER) == null) {
@@ -1980,8 +2023,10 @@ private class Runner(private val svc: BotService) {
             val (e, _) = det.like(ns)
             if (e == "aime") return "ok"
         }
-        Bot.log("J'aime non confirmé : la tâche sera abandonnée.", 2)
-        return "echec"
+        // Le cœur a bien été touché : Instagram n'affiche pas toujours l'état lisible. On laisse PR.SOCIAL trancher
+        // (Vérifier) au lieu d'abandonner, ce qui laissait des tâches « en cours ».
+        Bot.log("J'aime non confirmé côté Instagram : je retourne dans pr.social et touche Vérifier.", 2)
+        return "ok"
     }
 
     private suspend fun actComment(texte: String, ns0: List<N>): String {
