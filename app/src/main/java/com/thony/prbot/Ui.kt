@@ -28,6 +28,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -60,6 +61,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -90,23 +92,23 @@ import java.util.Locale
 
 /** Palette « kaléidoscope » : noir profond, rouge sang, cendre. Les noms de couleurs sont conservés. */
 object C {
-    val bg = Color(0xFF080305)
-    val surface = Color(0xFF12080B)
-    val surface2 = Color(0xFF1C0D11)
-    val line = Color(0xFF5A1420)
-    val green = Color(0xFFE5243B)    // accent principal (rouge sang)
-    val cyan = Color(0xFFFF7A59)     // accent secondaire (braise)
-    val magenta = Color(0xFFB5179E)
+    val bg = Color(0xFF070405)
+    val surface = Color(0xFF0E0A0B)
+    val surface2 = Color(0xFF160E10)
+    val line = Color(0xFF3A1A1F)
+    val green = Color(0xFFFF2D3F)    // accent principal (rouge vif)
+    val cyan = Color(0xFFFF8A65)     // accent secondaire (braise)
+    val magenta = Color(0xFFD6336C)
     val amber = Color(0xFFFFB800)
-    val red = Color(0xFFFF4D4D)
+    val red = Color(0xFFFF5A5A)
     val ok = Color(0xFF2ECC71)       // réussite
-    val blue = Color(0xFF2F8BFF)     // lecture
-    val text = Color(0xFFF3E3E5)
-    val dim = Color(0xFF9A7D82)
+    val blue = Color(0xFF4DA3FF)     // lecture
+    val text = Color(0xFFF4E8E8)
+    val dim = Color(0xFF9C8587)
 }
 
 private val Mono = FontFamily.Monospace
-private val sharp = RoundedCornerShape(16.dp)
+private val sharp = RoundedCornerShape(20.dp)
 private val pill = RoundedCornerShape(50)
 
 @Composable
@@ -128,6 +130,36 @@ fun PrBotTheme(content: @Composable () -> Unit) {
     }
 }
 
+/** Rosace de kaléidoscope en filigrane (décor original). */
+fun androidx.compose.ui.graphics.drawscope.DrawScope.rosette(c: Offset, r: Float, color: Color, sw: Float) {
+    drawCircle(color, r, c, style = Stroke(sw))
+    drawCircle(color, r * 0.62f, c, style = Stroke(sw))
+    for (k in 0 until 6) {
+        val ang = Math.toRadians(k * 60.0 - 90.0)
+        val l = Math.toRadians(k * 60.0 - 120.0)
+        val rg = Math.toRadians(k * 60.0 - 60.0)
+        val tip = Offset(c.x + (r * Math.cos(ang)).toFloat(), c.y + (r * Math.sin(ang)).toFloat())
+        val p1 = Offset(c.x + (r * 0.5 * Math.cos(l)).toFloat(), c.y + (r * 0.5 * Math.sin(l)).toFloat())
+        val p2 = Offset(c.x + (r * 0.5 * Math.cos(rg)).toFloat(), c.y + (r * 0.5 * Math.sin(rg)).toFloat())
+        drawPath(androidx.compose.ui.graphics.Path().apply {
+            moveTo(c.x, c.y); lineTo(p1.x, p1.y); lineTo(tip.x, tip.y); lineTo(p2.x, p2.y); close()
+        }, color, style = Stroke(sw))
+    }
+}
+
+@Composable
+fun RosetteBg() {
+    Canvas(Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        drawRect(Brush.verticalGradient(listOf(C.bg, Color(0xFF140609), C.bg)))
+        val col = Color(0xFFFF2D3F).copy(alpha = 0.07f)
+        rosette(Offset(w * 0.02f, h * 0.30f), w * 0.30f, col, 2.dp.toPx())
+        rosette(Offset(w * 1.0f, h * 0.60f), w * 0.38f, col, 2.dp.toPx())
+        rosette(Offset(w * 0.10f, h * 0.95f), w * 0.30f, col, 2.dp.toPx())
+    }
+}
+
 @Composable
 fun AppRoot() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -135,38 +167,33 @@ fun AppRoot() {
         containerColor = C.bg,
         bottomBar = {
             Row(
-                Modifier.fillMaxWidth().background(C.bg).padding(horizontal = 14.dp, vertical = 10.dp)
-                    .clip(RoundedCornerShape(26.dp)).background(C.surface2)
-                    .border(1.dp, C.line.copy(alpha = 0.6f), RoundedCornerShape(26.dp)).padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Modifier.fillMaxWidth().background(Color(0xF2070405)).padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                listOf("Accueil" to Ico.HOME, "Journal" to Ico.LOG, "Réglages" to Ico.CONFIG, "Outils" to Ico.TOOLS).forEachIndexed { i, (label, ico) ->
+                listOf("Tableau de bord" to Ico.DASH, "Journal" to Ico.LOG, "Réglages" to Ico.CONFIG).forEachIndexed { i, (label, ico) ->
                     val sel = tab == i
-                    val bgc by animateColorAsState(if (sel) C.green.copy(alpha = 0.18f) else Color.Transparent, tween(260), label = "navbg")
                     val fg by animateColorAsState(if (sel) C.green else C.dim, tween(260), label = "navfg")
-                    Row(
-                        Modifier.weight(if (sel) 1.6f else 1f).clip(pill).background(bgc)
-                            .clickable { tab = i }.padding(vertical = 11.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable { tab = i }.padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        GIcon(ico, fg, 20.dp)
-                        if (sel) {
-                            Spacer(Modifier.width(7.dp))
-                            Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
+                        GIcon(ico, fg, 22.dp)
+                        Spacer(Modifier.height(2.dp))
+                        Text(label, color = fg, fontSize = 12.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                        Box(Modifier.padding(top = 3.dp).width(if (sel) 22.dp else 0.dp).height(2.dp).clip(pill).background(C.green))
                     }
                 }
             }
         },
     ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad).background(C.bg)) {
+        Box(Modifier.fillMaxSize().padding(pad)) {
+            RosetteBg()
             Crossfade(targetState = tab, animationSpec = tween(220), label = "tab") { t ->
                 when (t) {
-                    0 -> HomeScreen()
+                    0 -> HomeScreen(onMenu = { tab = 3 })
                     1 -> JournalScreen()
                     2 -> SettingsScreen()
-                    else -> ToolsScreen()
+                    else -> ToolsScreen(onBack = { tab = 0 })
                 }
             }
         }
@@ -194,7 +221,7 @@ fun Cursor(color: Color = C.green, size: TextUnit = 24.sp) {
 }
 
 /** Icônes dessinées (aucun emoji). */
-enum class Ico { HOME, LOG, CONFIG, TOOLS, PLAY, PAUSE, STOP, CHECK, CROSS }
+enum class Ico { HOME, LOG, CONFIG, TOOLS, PLAY, PAUSE, STOP, CHECK, CROSS, MENU, DASH }
 
 @Composable
 fun GIcon(kind: Ico, color: Color, size: androidx.compose.ui.unit.Dp = 18.dp) {
@@ -233,6 +260,16 @@ fun GIcon(kind: Ico, color: Color, size: androidx.compose.ui.unit.Dp = 18.dp) {
                 val y = h * (0.24f + k * 0.26f)
                 drawLine(color, Offset(w * 0.12f, y), Offset(w * 0.88f, y), sw * 0.7f, StrokeCap.Round)
                 drawCircle(color, w * 0.1f, Offset(w * (0.3f + 0.22f * ((k * 2 + 1) % 3)), y))
+            }
+            Ico.MENU -> for (k in 0..2) {
+                val y = h * (0.28f + k * 0.22f)
+                drawLine(color, Offset(w * 0.16f, y), Offset(w * 0.84f, y), sw, StrokeCap.Round)
+            }
+            Ico.DASH -> {
+                drawRoundRect(color, Offset(w * 0.14f, w * 0.14f), Size(w * 0.3f, h * 0.38f), androidx.compose.ui.geometry.CornerRadius(3f), style = st)
+                drawRoundRect(color, Offset(w * 0.56f, w * 0.14f), Size(w * 0.3f, h * 0.22f), androidx.compose.ui.geometry.CornerRadius(3f), style = st)
+                drawRoundRect(color, Offset(w * 0.56f, w * 0.48f), Size(w * 0.3f, h * 0.38f), androidx.compose.ui.geometry.CornerRadius(3f), style = st)
+                drawRoundRect(color, Offset(w * 0.14f, w * 0.62f), Size(w * 0.3f, h * 0.24f), androidx.compose.ui.geometry.CornerRadius(3f), style = st)
             }
             Ico.TOOLS -> {
                 drawCircle(color, w * 0.26f, Offset(w * 0.4f, h * 0.4f), style = st)
@@ -333,7 +370,7 @@ fun Metric(label: String, value: String, color: Color, modifier: Modifier = Modi
     ) {
         Text(label, color = C.dim, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, maxLines = 1)
         Spacer(Modifier.height(3.dp))
-        Text(shown, color = color, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(shown, color = color, fontSize = 24.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -370,7 +407,7 @@ private fun lvlTag(level: Int) = when (level) {
 // ============================================================================ ACCUEIL
 
 @Composable
-fun HomeScreen() {
+fun HomeScreen(onMenu: () -> Unit = {}) {
     val ctx = LocalContext.current
     val running by Bot.running.collectAsState()
     val paused by Bot.paused.collectAsState()
@@ -387,59 +424,163 @@ fun HomeScreen() {
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp)) {
+    // Mesures réelles du téléphone (une par seconde, seulement quand cet écran est affiché).
+    var mon by remember { mutableStateOf<Monitor.Reading?>(null) }
+    val rxHist = remember { mutableStateListOf<Float>() }
+    val txHist = remember { mutableStateListOf<Float>() }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val r = Monitor.sample(ctx)
+            mon = r
+            rxHist.add(r.rxBps.toFloat()); if (rxHist.size > 40) rxHist.removeAt(0)
+            txHist.add(r.txBps.toFloat()); if (txHist.size > 40) txHist.removeAt(0)
+            delay(if (Bot.lite.value) 2000 else 1000)
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp)) {
+        // En-tête
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Emblem(46.dp, spin = running && !paused)
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Emblem(40.dp, spin = running && !paused)
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Text("KALÉIDOSCOPE", fontSize = 22.sp, fontWeight = FontWeight.Black, color = C.green)
-                        Text("pr.social / instagram  -  autopilot", fontSize = 11.sp, color = C.dim)
-                    }
-                }
+                Text("Kaléidoscope", fontSize = 24.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = C.text)
+                Text("Gestionnaire de bot PR.SOCIAL", fontSize = 12.sp, color = C.dim)
             }
-            Tag(if (serviceOn) "SERVICE:ON" else "SERVICE:OFF", if (serviceOn) C.green else C.red)
+            Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(C.surface2)
+                    .border(1.dp, C.line, RoundedCornerShape(14.dp)).clickable(onClick = onMenu),
+                contentAlignment = Alignment.Center,
+            ) { GIcon(Ico.MENU, C.text, 22.dp) }
         }
 
-        Spacer(Modifier.height(18.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            PowerButton(running = running, paused = paused, serviceOn = serviceOn) {
+        Spacer(Modifier.height(22.dp))
+        Text("Tableau de bord", fontSize = 32.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = C.text)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+            val dot by animateColorAsState(
+                when { !serviceOn -> C.red; running && paused -> C.amber; running -> C.ok; else -> C.dim }, tween(300), label = "dot",
+            )
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(dot))
+            Spacer(Modifier.width(7.dp))
+            Text(
                 when {
-                    !serviceOn -> ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    running -> Engine.stop()
-                    else -> Engine.start(ctx)
+                    !serviceOn -> "Service d'accessibilité inactif"
+                    running && paused -> "Bot en pause"
+                    running -> status.ifEmpty { "Bot en cours" }
+                    cfg.testMode -> "Aucun bot en cours · mode test"
+                    else -> "Aucun bot en cours"
+                },
+                fontSize = 14.sp, color = C.dim, maxLines = 1,
+            )
+        }
+
+        // Boutons principaux
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val srcL = remember { MutableInteractionSource() }
+            val prL by srcL.collectIsPressedAsState()
+            val scL by animateFloatAsState(if (prL) 0.96f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "go")
+            Box(
+                Modifier.weight(1f).graphicsLayer { scaleX = scL; scaleY = scL }.height(54.dp).clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            if (running && paused) listOf(Color(0xFFFFB800), Color(0xFFB07A00))
+                            else if (running) listOf(Color(0xFF3A1216), Color(0xFF220A0D))
+                            else listOf(Color(0xFFFF3347), Color(0xFFC4121F)),
+                        ),
+                    )
+                    .border(1.dp, C.green.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                    .clickable(interactionSource = srcL, indication = null) {
+                        when {
+                            !serviceOn -> ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            running -> Engine.togglePause()
+                            else -> Engine.start(ctx)
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GIcon(
+                        when { !serviceOn -> Ico.CONFIG; running && !paused -> Ico.PAUSE; else -> Ico.PLAY },
+                        Color.White, 20.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        when { !serviceOn -> "Activer le service"; running && paused -> "Reprendre"; running -> "Pause"; else -> "Lancer le bot" },
+                        color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            Box(
+                Modifier.weight(0.8f).height(54.dp).clip(RoundedCornerShape(16.dp)).background(C.surface2)
+                    .border(1.dp, C.line, RoundedCornerShape(16.dp))
+                    .clickable(enabled = running) { Engine.stop() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GIcon(Ico.STOP, if (running) C.text else C.dim, 18.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Arrêter", color = if (running) C.text else C.dim, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            when {
-                !serviceOn -> "$ accessibility --enable   # requis"
-                running && paused -> "$ state: PAUSED"
-                running -> "$ state: RUNNING"
-                else -> "$ state: IDLE   # touche pour lancer"
-            },
-            color = if (running) C.green else C.dim, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
-        )
-        Text(
-            if (running) "> $status" else if (cfg.testMode) "> mode test : aucune action reelle" else "> ready",
-            color = C.dim, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(top = 2.dp), textAlign = TextAlign.Center,
-        )
-        if (running) {
-            Spacer(Modifier.height(10.dp))
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                TermButton(if (paused) "REPRENDRE" else "PAUSE", C.amber, icon = if (paused) Ico.PLAY else Ico.PAUSE) { Engine.togglePause() }
+
+        // Jauges
+        Spacer(Modifier.height(18.dp))
+        val m = mon
+        InfoCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Gauge(m?.cpuApp ?: 0, 104.dp)
+                Spacer(Modifier.width(20.dp))
+                Column {
+                    Text("Processeur", fontSize = 20.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+                    Text("Charge de Kaléidoscope", fontSize = 13.sp, color = C.dim, modifier = Modifier.padding(top = 4.dp))
+                    Text(if (running && !paused) "Bot actif" else "Bot au repos", fontSize = 13.sp, color = if (running && !paused) C.ok else C.dim)
+                }
             }
         }
+        Spacer(Modifier.height(14.dp))
+        InfoCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Gauge(m?.memPct ?: 0, 104.dp)
+                Spacer(Modifier.width(20.dp))
+                Column {
+                    Text("Mémoire", fontSize = 20.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (m != null) "%.1f Go / %.1f Go".format(m.memUsedMb / 1024.0, m.memTotalMb / 1024.0) else "…",
+                        fontSize = 13.sp, color = C.dim, modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Text("Kaléidoscope : ${m?.appMemMb ?: 0} Mo", fontSize = 13.sp, color = C.dim)
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        InfoCard {
+            Text("Internet", fontSize = 20.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(C.green))
+                Text("  Réception ", fontSize = 12.sp, color = C.dim)
+                Text(fmtRate(m?.rxBps ?: 0), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(14.dp))
+                Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(Color(0xFFFFC9CF)))
+                Text("  Envoi ", fontSize = 12.sp, color = C.dim)
+                Text(fmtRate(m?.txBps ?: 0), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+            NetChart(rxHist, txHist, Modifier.fillMaxWidth().height(90.dp).padding(vertical = 8.dp))
+            Text(
+                "Depuis l'ouverture : ${fmtBytes(m?.rxSession ?: 0)} reçus, ${fmtBytes(m?.txSession ?: 0)} envoyés",
+                fontSize = 11.sp, color = C.dim,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
 
         if (!serviceOn) {
             Spacer(Modifier.height(16.dp))
             SetupCard(ctx)
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
+        Text("Activité", fontSize = 20.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Metric("DETECTEES", stats.detected.toString(), C.blue, Modifier.weight(1f))
             Metric("COMMENCEES", stats.started.toString(), C.amber, Modifier.weight(1f))
@@ -505,6 +646,72 @@ fun HomeScreen() {
         }
         Spacer(Modifier.height(16.dp))
     }
+}
+
+@Composable
+fun InfoCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+            .background(Brush.verticalGradient(listOf(Color(0xFF181012), Color(0xFF0F0A0B))))
+            .border(1.dp, Color(0xFF2E1D20), RoundedCornerShape(22.dp)).padding(18.dp),
+        content = content,
+    )
+}
+
+@Composable
+fun Gauge(pct: Int, dia: androidx.compose.ui.unit.Dp = 104.dp, color: Color = C.green) {
+    val p by animateFloatAsState(pct.coerceIn(0, 100) / 100f, tween(700), label = "gauge")
+    Box(Modifier.size(dia), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val sw = 11.dp.toPx()
+            val tl = Offset(sw / 2, sw / 2)
+            val sz = Size(this.size.width - sw, this.size.height - sw)
+            drawArc(color.copy(alpha = 0.16f), -90f, 360f, false, tl, sz, style = Stroke(sw))
+            drawArc(color, -90f, 360f * p, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
+        }
+        Text("$pct%", fontSize = 24.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+fun NetChart(rx: List<Float>, tx: List<Float>, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val n = maxOf(rx.size, tx.size)
+        val w = size.width
+        val h = size.height
+        // lignes de repère
+        for (k in 1..3) drawLine(Color(0x14FFFFFF), Offset(0f, h * k / 4f), Offset(w, h * k / 4f), 1f)
+        if (n < 2) return@Canvas
+        val mx = maxOf(rx.maxOrNull() ?: 1f, tx.maxOrNull() ?: 1f, 2048f)
+        fun path(d: List<Float>, fill: Boolean): androidx.compose.ui.graphics.Path {
+            val pth = androidx.compose.ui.graphics.Path()
+            d.forEachIndexed { i, v ->
+                val x = w * (i + (n - d.size)) / (n - 1).toFloat()
+                val y = h - (v / mx) * h * 0.92f
+                if (i == 0) { if (fill) pth.moveTo(x, h); pth.lineTo(x, y) } else pth.lineTo(x, y)
+            }
+            if (fill) { pth.lineTo(w, h); pth.close() }
+            return pth
+        }
+        if (rx.size > 1) {
+            drawPath(path(rx, true), Brush.verticalGradient(listOf(C.green.copy(alpha = 0.35f), Color.Transparent)))
+            drawPath(path(rx, false), C.green, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+        }
+        if (tx.size > 1) drawPath(path(tx, false), Color(0xFFFFC9CF), style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    }
+}
+
+fun fmtRate(bps: Long): String = when {
+    bps >= 1_048_576 -> "%.1f Mo/s".format(bps / 1_048_576.0)
+    bps >= 1024 -> "%.1f Ko/s".format(bps / 1024.0)
+    else -> "$bps o/s"
+}
+
+fun fmtBytes(b: Long): String = when {
+    b >= 1_073_741_824 -> "%.1f Go".format(b / 1_073_741_824.0)
+    b >= 1_048_576 -> "%.1f Mo".format(b / 1_048_576.0)
+    b >= 1024 -> "%.0f Ko".format(b / 1024.0)
+    else -> "$b o"
 }
 
 @Composable
@@ -859,13 +1066,17 @@ fun SwitchRow(title: String, desc: String, checked: Boolean, onChange: (Boolean)
 // ============================================================================ OUTILS
 
 @Composable
-fun ToolsScreen() {
+fun ToolsScreen(onBack: () -> Unit = {}) {
     val ctx = LocalContext.current
     val serviceOn by Bot.serviceOn.collectAsState()
     var memCount by remember { mutableIntStateOf(Mem.taille()) }
     var dumpInfo by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
-        Text("> tools", fontSize = 20.sp, fontWeight = FontWeight.Black, color = C.green)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Outils", fontSize = 26.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = C.text, modifier = Modifier.weight(1f))
+            TermButton("Retour", C.dim, onClick = onBack)
+        }
+        Spacer(Modifier.height(10.dp))
         Spacer(Modifier.height(12.dp))
 
         TermBox("dump ecran (diagnostic)", C.cyan) {
