@@ -42,6 +42,8 @@ enum class Led(val argb: Int, val label: String, val prio: Int) {
 /** État partagé entre le moteur, le service et l'interface. */
 object Bot {
     val led = MutableStateFlow(Led.IDLE)
+    /** Mode léger : lectures d'écran réduites et animations simplifiées (téléphones lents). */
+    val lite = MutableStateFlow(false)
     @Volatile private var ledUntil = 0L
 
     /** Change le témoin ; un état plus important reste affiché pendant [holdMs]. */

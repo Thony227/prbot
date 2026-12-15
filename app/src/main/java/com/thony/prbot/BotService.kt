@@ -71,16 +71,36 @@ class BotService : AccessibilityService() {
 
     // ------------------------------------------------------------------ lecture
 
+    /** Durée moyenne (ms) d'une lecture d'écran : sert à alléger le bot sur les téléphones lents. */
+    @Volatile var snapMs: Long = 0L
+
     fun snap(): Snap? {
-        val root = rootInActiveWindow ?: return null
+        // Sur certains téléphones (EMUI/Honor…), la fenêtre « active » est parfois introuvable : on parcourt alors toutes les fenêtres.
+        val root = rootInActiveWindow?.takeIf { it.packageName != null } ?: fallbackRoot() ?: return null
+        val t0 = System.currentTimeMillis()
         return try {
-            Reader.snapshot(root)
+            Reader.snapshot(root, Bot.lite.value).also {
+                val d = System.currentTimeMillis() - t0
+                snapMs = if (snapMs == 0L) d else (snapMs * 7 + d * 3) / 10
+                if (snapMs > 450 && !Bot.lite.value) {
+                    Bot.lite.value = true
+                    Bot.log("Téléphone lent détecté (lecture ${snapMs} ms) : mode léger activé.", 2)
+                }
+            }
         } catch (_: Throwable) {
             null
         }
     }
 
-    fun activePkg(): String? = rootInActiveWindow?.packageName?.toString()
+    private fun fallbackRoot(): AccessibilityNodeInfo? = try {
+        windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+            .sortedByDescending { it.layer }
+            .firstNotNullOfOrNull { w -> w.root?.takeIf { it.packageName != null && it.packageName.toString() != packageName } }
+    } catch (_: Throwable) {
+        null
+    }
+
+    fun activePkg(): String? = rootInActiveWindow?.packageName?.toString() ?: fallbackRoot()?.packageName?.toString()
 
     /** Toutes les fenêtres visibles (utile pour le diagnostic). */
     fun dumpAll(): String {

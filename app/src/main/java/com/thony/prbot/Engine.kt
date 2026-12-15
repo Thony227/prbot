@@ -112,6 +112,11 @@ private val RX_PICK_APP = rx("^(mes fichiers|my files|fichiers|files|documents|g
 private val RX_ONCE = rx("^(une seule fois|just once|seulement cette fois)$")
 private val RX_NOT_THUMB = rx("appareil photo|camera|cam[ée]ra|parcourir|browse|dossier|folder|retour|navigate up|fermer|close|rechercher|search")
 private val RX_EN_COURS_MSG = rx("(t[âa]che en cours|vous avez (d[ée]j[àa] )?une t[âa]che|terminez (d'abord )?(votre|la) t[âa]che|finish your current task|task in progress)")
+private val RX_AUTRE_RESEAU = rx("\\b(github|linkedin|tiktok|twitter|x \\(twitter\\)|youtube|facebook|telegram|spotify|snapchat|threads|pinterest|reddit|twitch|discord|soundcloud)\\b")
+
+/** Vrai si le texte parle d'un autre réseau que Instagram (et pas d'Instagram). */
+private fun autreReseau(t: String): Boolean = !t.contains("instagram") && RX_AUTRE_RESEAU.containsMatchIn(t)
+
 private val RX_ENVOYEE = rx("envoy[ée]e? pour v[ée]rification|envoy[ée]e? .{0,12}v[ée]rification|sent for (verification|review)|t[âa]che (envoy[ée]e|termin[ée]e|valid[ée]e)")
 private val RX_FICHIER = rx("choisir un fichier|choose file|parcourir|aucun fichier|no file chosen")
 
@@ -201,7 +206,8 @@ private class Runner(private val svc: BotService) {
             Bot.awaitResume()
             val s = svc.snap()
             if (s != null && cond(s)) return s
-            delay(stepMs)
+            // Sur un téléphone lent, inutile de relire l'écran plus vite qu'il ne se lit.
+            delay(maxOf(stepMs, svc.snapMs / 2))
         }
         return null
     }
@@ -302,7 +308,7 @@ private class Runner(private val svc: BotService) {
             // leur centre (comme pour les boutons web) au lieu d'exiger clickable=true.
             val cands = s.nodes.filter { it.enabled && isWeb(it) && it.w > 20 && it.h > 10 }
                 .map { it to s.subNorm(it.idx) }
-                .filter { (_, st) -> st.length in 12..260 && st.contains("instagram") && Tasks.type(st) != null && rx("places?\\s*:|\\$\\s*\\d").containsMatchIn(st) }
+                .filter { (_, st) -> st.length in 12..260 && st.contains("instagram") && !autreReseau(st) && Tasks.type(st) != null && rx("places?\\s*:|\\$\\s*\\d").containsMatchIn(st) }
             val ids = cands.map { it.first.idx }.toSet()
             return cands.filter { (n, _) -> s.descendants(n.idx).none { it.idx in ids } }
                 .map { (n, st) -> Row(st.take(90), st, n) }
@@ -415,6 +421,8 @@ private class Runner(private val svc: BotService) {
             }
             delay(150)
         }
+        // Le bouton n'est pas dans l'arbre d'accessibilité : on le cherche à l'écran par lecture de texte.
+        if (ocrTap(re, label)) return true
         // Écran illisible : « curseur » sur le gros bouton orange (Commencer / Vérifier / Tâche suivante).
         val s = svc.snap()
         if (s != null && s.pkg == browserPkg && Page(s).webCount() < 2 &&
@@ -425,6 +433,31 @@ private class Runner(private val svc: BotService) {
         }
         Bot.log("Bouton '$label' introuvable.", 2)
         return false
+    }
+
+    /** Lit l'écran (capture + reconnaissance de texte) et touche la ligne qui correspond. Android 11+. */
+    private suspend fun ocrTap(re: Regex, label: String): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 30) return false
+        Overlay.hideForShot(true)
+        delay(120)
+        val bmp: android.graphics.Bitmap?
+        try {
+            bmp = svc.screenshot()
+        } finally {
+            Overlay.hideForShot(false)
+        }
+        if (bmp == null) return false
+        try {
+            val lignes = Ocr.read(bmp)
+            val h = bmp.height
+            val hit = lignes.filter { re.containsMatchIn(Txt.norm(it.text)) && it.text.length <= 40 }
+                .filter { it.box.centerY() > h * 0.10 && it.box.centerY() < h * 0.97 }
+                .maxByOrNull { it.box.centerY() } ?: return false
+            Bot.log("Vue par lecture d'écran : '$label' repéré, je le touche.", 0)
+            return svc.tap(hit.box.centerX(), hit.box.centerY())
+        } finally {
+            bmp.recycle()
+        }
     }
 
     /** Repère par capture le grand bouton orange du bas de page et le touche. */
@@ -519,8 +552,18 @@ private class Runner(private val svc: BotService) {
         val s = waitSnap(20000, 300) { !isOwnOrSystem(it.pkg) && it.nodes.size > 5 }
         if (s != null) {
             browserPkg = s.pkg
-            Bot.log("Navigateur : ${s.pkg}", 1)
+            val ver = try { svc.packageManager.getPackageInfo(s.pkg, 0).versionName } catch (_: Throwable) { "?" }
+            Bot.log("Navigateur : ${s.pkg} v$ver", 1)
             delay(1500)
+            // Diagnostic : la page web est-elle lisible par l'accessibilité ?
+            val s2 = svc.snap()
+            if (s2 != null) {
+                val pg2 = Page(s2)
+                Bot.log("Lecture écran : ${s2.nodes.size} éléments, ${pg2.webCount()} boutons web, ${svc.snapMs} ms.", 0)
+                if (pg2.webCount() < 2) {
+                    Bot.log("La page web semble peu lisible : mets Chrome et Android System WebView à jour, et attends la fin du chargement.", 2)
+                }
+            }
             return true
         }
         return false
@@ -600,6 +643,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -1290,6 +1334,11 @@ private class Runner(private val svc: BotService) {
                 if (banner == null) delay(350)
             }
             if (banner == null) {
+                // Dernier recours : lecture de l'écran par capture (le bouton peut ne pas être dans l'arbre d'accessibilité).
+                if (ocrTap(RX_CONTINUER, "Continuer")) {
+                    waitSnap(5000, 150) { Page(it).panelInfo() != null || Page(it).find(RX_VERIFIER) != null }
+                    return true
+                }
                 Bot.log("Bouton Continuer introuvable. Boutons vus : ${pg.sample(30)}", 2)
                 autoDump()
                 return false
@@ -1545,6 +1594,10 @@ private class Runner(private val svc: BotService) {
             if (Tasks.dejaPrise(pg.s.sub(pi.root))) {
                 Bot.log("Tâche déjà prise : on passe à la suivante.", 0)
                 closePanel()
+            } else if (autreReseau(Txt.norm(pg.s.sub(pi.root)))) {
+                // Fiche d'un autre réseau (GitHub, LinkedIn, TikTok…) : jamais traitée. Si elle est déjà démarrée, on l'annule.
+                Bot.log("Fiche qui n'est pas Instagram : je l'ignore.", 2)
+                if (pg.find(RX_COMMENCER) == null && (pg.find(RX_VERIFIER) != null || pg.find(RX_CONTINUER) != null)) cancelTask() else closePanel()
             } else if (pg.find(RX_COMMENCER) != null || pg.find(RX_VERIFIER) != null || pg.find(RX_CONTINUER) != null) {
                 if (pi.panel.type != null) {
                     val enCours = (pg.find(RX_CONTINUER) != null || pg.find(RX_VERIFIER) != null) && pg.find(RX_COMMENCER) == null

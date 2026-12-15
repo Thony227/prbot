@@ -50,4 +50,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // Lecture de texte à l'écran (hors ligne, modèle inclus) : aide quand la page web n'est pas lisible
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

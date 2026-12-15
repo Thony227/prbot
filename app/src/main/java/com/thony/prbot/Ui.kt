@@ -251,7 +251,7 @@ fun Emblem(size: androidx.compose.ui.unit.Dp = 36.dp, spin: Boolean = false) {
         val c = center
         val r = this.size.minDimension / 2f
         drawCircle(C.line, r * 0.98f, c, style = Stroke(width = 1.5.dp.toPx()))
-        rotate(if (spin) a else 0f, c) {
+        rotate(if (spin && !Bot.lite.value) a else 0f, c) {
             for (layer in 0..1) {
                 val rr = if (layer == 0) 0.92f else 0.6f
                 val off = if (layer == 0) 0f else 30f
@@ -526,8 +526,10 @@ fun SetupCard(ctx: Context) {
 @Composable
 fun PowerButton(running: Boolean, paused: Boolean, serviceOn: Boolean, onClick: () -> Unit) {
     val inf = rememberInfiniteTransition(label = "pw")
+    val lite by Bot.lite.collectAsState()
     val angle by inf.animateFloat(0f, 360f, infiniteRepeatable(tween(6000, easing = LinearEasing)), label = "angle")
-    val glow by inf.animateFloat(0.35f, 0.9f, infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glow")
+    val glow0 by inf.animateFloat(0.35f, 0.9f, infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glow")
+    val glow = if (lite) 0.6f else glow0
     val target = when {
         !serviceOn -> C.red
         running && paused -> C.amber
@@ -563,7 +565,7 @@ fun PowerButton(running: Boolean, paused: Boolean, serviceOn: Boolean, onClick: 
             // anneau fin
             drawCircle(color = accent.copy(alpha = 0.25f), radius = r * 0.86f, center = c, style = Stroke(width = 2.dp.toPx()))
             // arc lumineux qui tourne (fluide) quand le bot travaille
-            rotate(if (live) angle else -90f, c) {
+            rotate(if (live && !lite) angle else -90f, c) {
                 drawArc(
                     brush = Brush.sweepGradient(listOf(Color.Transparent, accent), center = c),
                     startAngle = 0f, sweepAngle = if (live) 300f else 360f, useCenter = false,

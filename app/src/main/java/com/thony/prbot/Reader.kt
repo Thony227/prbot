@@ -102,17 +102,18 @@ class Snap(val pkg: String, val nodes: List<N>) {
 }
 
 object Reader {
-    private const val MAX_NODES = 3000
     private const val MAX_DEPTH = 80
+    private var maxNodes = 3000
 
-    fun snapshot(root: AccessibilityNodeInfo): Snap {
+    fun snapshot(root: AccessibilityNodeInfo, lite: Boolean = false): Snap {
+        maxNodes = if (lite) 1100 else 3000
         val out = ArrayList<N>(300)
         walk(root, -1, 0, out)
         return Snap((root.packageName ?: "").toString(), out)
     }
 
     private fun walk(info: AccessibilityNodeInfo, parent: Int, depth: Int, out: ArrayList<N>) {
-        if (out.size >= MAX_NODES || depth > MAX_DEPTH) return
+        if (out.size >= maxNodes || depth > MAX_DEPTH) return
         if (!info.isVisibleToUser) return
         val r = Rect()
         info.getBoundsInScreen(r)
@@ -127,7 +128,7 @@ object Reader {
                 id = (info.viewIdResourceName ?: "").lowercase(),
                 text = (info.text ?: "").toString(),
                 desc = (info.contentDescription ?: "").toString(),
-                url = urlOf(info),
+                url = if (info.isClickable || (info.text?.contains("instagram", true) == true)) urlOf(info) else "",
                 clickable = info.isClickable,
                 selected = info.isSelected,
                 checked = info.isChecked,
