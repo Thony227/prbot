@@ -842,7 +842,9 @@ private class Runner(private val svc: BotService) {
             closePanel()
             return
         }
-        Bot.log("PR.SOCIAL : tâche déjà prise → j'actualise la page puis je touche Continuer.", 0)
+        Bot.log("PR.SOCIAL : tâche déjà prise → je reprends la tâche en cours (actualisation puis Continuer).", 0)
+        // Si la fiche propose directement « Ouvrir l'autre tâche », c'est le plus court.
+        if (page()?.find(rx("^\\s*ouvrir l.autre t[âa]che\\s*$"), 40) != null && continueIfInProgress(force = true)) return
         reloadSameTab()
         delay(1200)
         if (!continueIfInProgress(force = true)) Bot.log("Continuer pas trouvé après actualisation.", 2)
@@ -976,9 +978,7 @@ private class Runner(private val svc: BotService) {
                 "conflit" -> {
                     Bot.log("Une autre tâche est en cours : je la termine d'abord.", 0)
                     mission.id?.let { ignorees.add(it) }
-                    reloadSameTab()
-                    delay(1200)
-                    continueIfInProgress(force = true)
+                    if (!continueIfInProgress(force = true)) closePanel()
                     return Res.SKIP
                 }
                 "sans-lien" -> {
@@ -1325,6 +1325,19 @@ private class Runner(private val svc: BotService) {
 
         // Le panneau de la nouvelle tâche masque la bannière : on ferme sa fiche avec le petit X
         // (au-dessus de « places restantes »), jamais avec « Tâche suivante ».
+        // Cas de ta capture : la fiche affiche « Vous avez une autre tâche en cours » avec un bouton orange
+        // « Ouvrir l'autre tâche » : c'est le chemin direct pour reprendre la tâche en cours.
+        val autre = pg.find(rx("^\\s*ouvrir l.autre t[âa]che\\s*$"), 40) ?: pg.find(rx("open the other task"), 40)
+        if (autre != null) {
+            Bot.log("Une autre tâche est en cours : je touche « Ouvrir l'autre tâche ».", 0)
+            if (click(autre)) {
+                waitSnap(6000, 150) { sn ->
+                    val q = Page(sn)
+                    q.find(RX_VERIFIER) != null || (q.panelInfo() != null && q.find(RX_COMMENCER) == null && !rxConflit.containsMatchIn(Txt.norm(sn.allText())))
+                }
+                return true
+            }
+        }
         if (conflict && pg.panelInfo() != null) {
             val rxX = rx("^\\s*[x×✕✖]\\s*$")
             val rxFermer = rx("^\\s*(fermer|close|dismiss|annuler la s[ée]lection)\\s*$")
