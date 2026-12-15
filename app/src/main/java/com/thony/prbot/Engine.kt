@@ -113,10 +113,16 @@ private val RX_ONCE = rx("^(une seule fois|just once|seulement cette fois)$")
 private val RX_NOT_THUMB = rx("appareil photo|camera|cam[ée]ra|parcourir|browse|dossier|folder|retour|navigate up|fermer|close|rechercher|search")
 private val RX_ECRAN_ERREUR = rx("une erreur|erreur survenue|r[ée]essayez|something went wrong|try again|session expir|veuillez patienter|please wait|trop de (requ[êe]tes|tentatives)|hors ligne|offline|aucune connexion|no connection|impossible de charger|failed to load")
 private val RX_EN_COURS_MSG = rx("(t[âa]che en cours|vous avez (d[ée]j[àa] )?une t[âa]che|terminez (d'abord )?(votre|la) t[âa]che|finish your current task|task in progress)")
+private val RX_TITRE_RESEAU = rx("\\b(sur|on)\\s+(instagram|linkedin|tiktok|twitter|youtube|facebook|github|telegram|spotify|snapchat|threads|pinterest|reddit|twitch|discord|soundcloud)\\b")
 private val RX_AUTRE_RESEAU = rx("\\b(github|linkedin|tiktok|twitter|x \\(twitter\\)|youtube|facebook|telegram|spotify|snapchat|threads|pinterest|reddit|twitch|discord|soundcloud)\\b")
 
 /** Vrai si le texte parle d'un autre réseau que Instagram (et pas d'Instagram). */
-private fun autreReseau(t: String): Boolean = !t.contains("instagram") && RX_AUTRE_RESEAU.containsMatchIn(t)
+private fun autreReseau(t: String): Boolean {
+    // Le titre « … sur <réseau> » fait foi (premier trouvé) ; sinon, on regarde les mots-clés d'autres réseaux.
+    val titre = RX_TITRE_RESEAU.find(t)?.groupValues?.get(2)
+    if (titre != null) return titre != "instagram"
+    return !t.contains("instagram") && RX_AUTRE_RESEAU.containsMatchIn(t)
+}
 
 private val RX_ENVOYEE = rx("envoy[ée]e? pour v[ée]rification|envoy[ée]e? .{0,12}v[ée]rification|sent for (verification|review)|t[âa]che (envoy[ée]e|termin[ée]e|valid[ée]e)")
 private val RX_FICHIER = rx("choisir un fichier|choose file|parcourir|aucun fichier|no file chosen")
@@ -914,7 +920,8 @@ private class Runner(private val svc: BotService) {
         }
 
         suspend fun abandon(annuler: Boolean = false): Res {
-            if (annuler) cancelTask()
+            // Jamais d'annulation automatique : annuler fait perdre la tâche et l'argent. On laisse la tâche en cours.
+            if (annuler) Bot.log("Annulation désactivée : la tâche est laissée telle quelle (aucun « Annuler » touché).", 0)
             mission.id?.let { ignorees.add(it) }
             closePanel()
             pause(0.1, 0.2)
@@ -926,7 +933,7 @@ private class Runner(private val svc: BotService) {
             if (enCours && mission.id == null) {
                 echecsEnCours++
                 if (echecsEnCours >= 3) {
-                    Bot.log("Tâche en cours impossible à terminer 3 fois : annulation.", 2)
+                    Bot.log("Tâche en cours impossible à terminer 3 fois : je la laisse (non annulée), à terminer toi-même si besoin.", 2)
                     stat { it.copy(review = it.review + 1) }
                     bannerIgnoreUntil = now() + 180_000
                     echecsEnCours = 0
@@ -948,6 +955,12 @@ private class Runner(private val svc: BotService) {
         }
 
         var attente = 0L
+        if (pg.find(RX_COMMENCER) != null && autreReseau(Txt.norm(pg.panelInfo()?.let { pg.s.sub(it.root) } ?: ""))) {
+            Bot.log("Fiche d'un autre réseau que Instagram : je ne la commence pas.", 2)
+            mission.id?.let { ignorees.add(it) }
+            closePanel()
+            return Res.SKIP
+        }
         if (pg.find(RX_COMMENCER) != null) {
             status("Démarrage de la tâche")
             if (!clickCommencer()) return echec()
@@ -1060,9 +1073,9 @@ private class Runner(private val svc: BotService) {
                     if (resultat == "deja") {
                         if (enCours) resultat = "ok"
                         else {
-                            if (!a.href.startsWith("tap:")) Mem.memoriser(a.href)
-                            returnBrowser()
-                            return abandon(annuler = true)
+                            // Déjà fait avant « Commencer » : on laisse PR.SOCIAL trancher avec Vérifier, sans annuler.
+                            Bot.log("Action déjà présente : je touche Vérifier sans annuler la tâche.", 0)
+                            resultat = "ok"
                         }
                     }
                     if (resultat != "ok") {
@@ -1429,7 +1442,10 @@ private class Runner(private val svc: BotService) {
         if (!clickSuivante()) closePanel()
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private suspend fun cancelTask() {
+        // Volontairement désactivé : le bot ne touche JAMAIS « Annuler la tâche ».
+        if (true) return
         val pg = page() ?: return
         if (pg.find(rx("oui,?\\s*annuler")) == null) {
             val b = pg.find(rx("^\\s*annuler (la|cette) t[âa]che\\s*$"), 40) ?: return
@@ -1654,7 +1670,13 @@ private class Runner(private val svc: BotService) {
             } else if (autreReseau(Txt.norm(pg.s.sub(pi.root)))) {
                 // Fiche d'un autre réseau (GitHub, LinkedIn, TikTok…) : jamais traitée. Si elle est déjà démarrée, on l'annule.
                 Bot.log("Fiche qui n'est pas Instagram : je l'ignore.", 2)
-                if (pg.find(RX_COMMENCER) == null && (pg.find(RX_VERIFIER) != null || pg.find(RX_CONTINUER) != null)) cancelTask() else closePanel()
+                if (pg.find(RX_COMMENCER) == null && (pg.find(RX_VERIFIER) != null || pg.find(RX_CONTINUER) != null)) {
+                    // Tâche déjà démarrée d'un autre réseau : on ne l'annule pas (argent perdu). On met le bot en pause.
+                    Bot.log("Une tâche en cours n'est pas Instagram : je ne l'annule pas. Termine-la ou annule-la toi-même, puis reprends.", 2)
+                    bannerIgnoreUntil = now() + 180_000
+                    if (!Bot.paused.value) Engine.togglePause()
+                }
+                closePanel()
             } else if (pg.find(RX_COMMENCER) != null || pg.find(RX_VERIFIER) != null || pg.find(RX_CONTINUER) != null) {
                 if (pi.panel.type != null) {
                     val enCours = (pg.find(RX_CONTINUER) != null || pg.find(RX_VERIFIER) != null) && pg.find(RX_COMMENCER) == null
