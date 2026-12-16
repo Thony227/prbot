@@ -196,10 +196,18 @@ class BotService : AccessibilityService() {
             moveTo(x.toFloat(), y.toFloat())
             if (bouge) lineTo(x.toFloat() + d, y.toFloat() + d)
         }
-        if (gesture(chemin(1f), dur)) return true
+        if (gesture(chemin(1f), dur)) {
+            gestFail = 0
+            return true
+        }
         delay(150)
-        return gesture(chemin(2f), dur + 40)
+        val ok = gesture(chemin(2f), dur + 40)
+        if (ok) gestFail = 0 else gestFail++
+        return ok
     }
+
+    /** Nombre d'appuis tactiles refusés d'affilée par le téléphone (≥ 2 : on privilégie le clic d'accessibilité). */
+    @Volatile var gestFail = 0
 
     /** Clic d'accessibilité complet : focus puis clic sur l'élément ou son premier parent cliquable. */
     fun clickDeep(n: N): Boolean {

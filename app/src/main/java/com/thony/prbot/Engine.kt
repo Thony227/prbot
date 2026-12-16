@@ -178,6 +178,13 @@ private class Runner(private val svc: BotService) {
         // Page web : vrai appui tactile ; si l'écran ne change pas, on essaie d'autres méthodes l'une après l'autre
         // (certains téléphones / versions d'Android ignorent l'une ou l'autre) et on le note dans le journal.
         val avant = svc.snap()?.allText()?.hashCode()
+        if (avant != null && svc.gestFail >= 2) {
+            // Ce téléphone refuse les appuis tactiles : le clic d'accessibilité passe en premier.
+            if (svc.clickDeep(n)) {
+                delay(900)
+                if (changed(n, avant)) return true
+            }
+        }
         val ok = svc.tap(n.cx, n.cy)
         if (avant == null) return ok
         if (!ok) {
@@ -657,14 +664,14 @@ private class Runner(private val svc: BotService) {
                     (it.id.endsWith(":id/menu_button") || rx("plus d.options|more options|^menu$").containsMatchIn(it.d))
             }
             if (menu != null) {
-                svc.tap(menu.cx, menu.cy)
+                click(menu)
                 delay(700)
                 val s2 = svc.snap()
                 val item = s2?.nodes?.firstOrNull {
                     it.w > 0 && it.h > 0 && rx("^(actualiser|recharger|reload|refresh)( la page)?$").containsMatchIn(it.t.ifEmpty { it.d })
                 }
                 if (item != null) {
-                    svc.tap(item.cx, item.cy)
+                    click(item)
                     Bot.log("Page actualisée (même onglet).", 0)
                     return
                 }
@@ -703,7 +710,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k8", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -825,7 +832,7 @@ private class Runner(private val svc: BotService) {
         if (url.contains("pr.social/tasks")) return true
         Bot.log("Page « $url » au lieu de la liste des tâches Instagram : retour dans le même onglet.", 2)
         val bar = s.nodes.firstOrNull { it.id.endsWith(":id/url_bar") } ?: return false
-        svc.tap(bar.cx, bar.cy)
+        click(bar)
         delay(500)
         val bar2 = svc.snap()?.nodes?.firstOrNull { it.id.endsWith(":id/url_bar") } ?: bar
         svc.setText(bar2, cfg.siteUrl)
@@ -1262,7 +1269,7 @@ private class Runner(private val svc: BotService) {
             return false
         }
         Bot.log("Je touche le champ fichier : '${node.label.take(30)}'", 0)
-        svc.tap(node.cx, node.cy)
+        click(node)
         val ok = pickFile(proof, b)
         if (!ok) {
             repeat(2) {
@@ -1784,7 +1791,7 @@ private class Runner(private val svc: BotService) {
             if (lu == null) {
                 // Le clic "accessibilité" n'a rien ouvert : on touche l'écran à la place.
                 Bot.log("Panneau non ouvert : appui tactile sur la ligne.", 0)
-                svc.tap(row.node.cx, row.node.cy)
+                click(row.node)
                 lu = waitPanelOrPlace(4500)
             }
             if (lu is String) {
@@ -1913,7 +1920,7 @@ private class Runner(private val svc: BotService) {
             }
             if (node != null) {
                 Bot.log("[4/9] Je touche le lien Instagram entouré dans pr.social.", 0)
-                return svc.tap(node.cx, node.cy)
+                return click(node)
             }
             if (a.href == "tap:#curseur") {
                 // Écran non lisible : « curseur » sous le titre « Ouvrez… » où s'affiche le lien entouré.
