@@ -105,6 +105,24 @@ private val RX_SUIVANTE = rx("t[âa]che suivante|next task|siguiente tarea|pr[ó
 private val RX_CONTINUER = rx("^\\s*(continuer|reprendre|continue|resume|continuar|reanudar|retomar)\\b.{0,25}$")
 private val RX_CONTINUER_LARGE = rx("\\b(continuer|continue|reprendre|continuar|reanudar|retomar)\\b")
 private val RX_PLACES_PRIX = rx("(places?|plazas?|slots?|vagas?|lugares)\\s*:|\\$\\s*\\d|\\d\\s*(places?|plazas?|slots?|vagas?)\\b")
+private val RX_PAGE_LIMITE = rx("limite horaire atteinte|pause pour prot[ée]ger vos comptes|hourly limit (reached|hit)|l[ií]mite (horaria|por hora) alcanzad")
+
+/** Durée (secondes) lue dans un texte : « 45 min », « 1 h 20 », « 2 min 30 s », « 12:30 ». Null si aucune. */
+private fun parseDuree(t: String): Int? {
+    val hms = Regex("(?<!\\d)(\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?!\\d)").find(t)
+    if (hms != null) {
+        val a = hms.groupValues[1].toInt()
+        val b = hms.groupValues[2].toInt()
+        val c = hms.groupValues[3]
+        return if (c.isNotEmpty()) a * 3600 + b * 60 + c.toInt() else a * 60 + b
+    }
+    val h = Regex("(\\d{1,2})\\s*h(?:eures?|rs?)?\\b").find(t)?.groupValues?.get(1)?.toInt()
+    val m = Regex("(\\d{1,3})\\s*(?:min|minutes?)\\b").find(t)?.groupValues?.get(1)?.toInt()
+    val sec = Regex("(\\d{1,3})\\s*(?:s|sec|secondes?)\\b").find(t)?.groupValues?.get(1)?.toInt()
+    if (h == null && m == null && sec == null) return null
+    return (h ?: 0) * 3600 + (m ?: 0) * 60 + (sec ?: 0)
+}
+
 private val RX_IG_HREF = Regex("(https?://)?(www\\.)?(l\\.)?instagram\\.com/[^\\s\"'<>)]*", RegexOption.IGNORE_CASE)
 private val RX_FILE_BTN = rx("choisir un fichier|choose file|parcourir|browse|ajouter (une |la )?(photo|capture|image|preuve)|joindre|importer|t[ée]l[ée]verser|upload|capture d.[ée]cran|screenshot|select (a )?(file|image|photo)")
 private val RX_PICK_CONFIRM = rx("^(ajouter|add|terminer|termin[ée]|ok|valider|done|ouvrir|open|s[ée]lectionner|select|choisir|choose)( \\(?\\d+\\)?)?$")
@@ -247,6 +265,37 @@ private class Runner(private val svc: BotService) {
         waitIfPaused()
     }
 
+    /** Attend la fin de la limite horaire de pr.social, sans rien toucher ; recharge la page à la fin du minuteur. */
+    private suspend fun attendreFinLimite(secondes: Int) {
+        val total = secondes.coerceIn(10, 3 * 3600) + 20
+        Bot.log("Limite horaire de pr.social détectée : j'attends ${total / 60} min ${total % 60} s sans rien toucher.", 2)
+        Bot.setLed(Led.PAUSE, 1500)
+        val fin = now() + total * 1000L
+        var dernierControle = now()
+        while (now() < fin) {
+            val reste = ((fin - now()) / 1000).toInt()
+            status("Limite horaire — ${reste / 60}:${"%02d".format(reste % 60)}")
+            delay(1000)
+            waitIfPaused()
+            // Toutes les 30 s : si la limite a disparu (ou la page a changé), on repart sans attendre la fin.
+            if (now() - dernierControle > 30_000) {
+                dernierControle = now()
+                if (!ensureBrowser()) return
+                val p = page()
+                if (p != null && p.limitSeconds() == null && p.webCount() >= 4) {
+                    Bot.log("La limite horaire a disparu : je reprends.", 0)
+                    return
+                }
+            }
+        }
+        Bot.log("Fin du minuteur : j'actualise la page.", 0)
+        if (ensureBrowser()) {
+            reloadSameTab()
+            delay(2500)
+            waitSnap((cfg.pageLoadWait + 50) * 100L, 250) { Page(it).webCount() >= 4 }
+        }
+    }
+
     private suspend fun longPause(reason: String, minS: Double, maxS: Double) {
         val total = Random.nextDouble(minS, maxOf(maxS, minS + 1))
         Bot.log("$reason : attente de ${(total / 60).toInt()} min ${(total % 60).toInt()} s.", 0)
@@ -375,6 +424,28 @@ private class Runner(private val svc: BotService) {
             val ids = cands.map { it.first.idx }.toSet()
             return cands.filter { (n, _) -> s.descendants(n.idx).none { it.idx in ids } }
                 .map { (n, st) -> Row(st.take(90), st, n) }
+        }
+
+        /**
+         * Page « Une pause pour protéger vos comptes / Limite horaire atteinte : 50 » avec un minuteur (« 1 min », « 45 min »).
+         * Rend les secondes à attendre (le plus petit minuteur affiché), ou null si ce n'est pas cette page.
+         */
+        fun limitSeconds(): Int? {
+            val tout = Txt.norm(s.allText())
+            if (!RX_PAGE_LIMITE.containsMatchIn(tout)) return null
+            val delais = ArrayList<Int>()
+            for (n in s.nodes) {
+                if (!isWeb(n)) continue
+                val st = s.subNorm(n.idx)
+                if (st.length > 220 || !RX_PAGE_LIMITE.containsMatchIn(st)) continue
+                parseDuree(st)?.let { delais.add(it) }
+            }
+            if (delais.isEmpty()) {
+                // Minuteur affiché hors de la carte : on prend ceux qui suivent « limite horaire » dans le texte.
+                val i = tout.indexOf("limite horaire")
+                if (i >= 0) parseDuree(tout.substring(maxOf(0, i - 60), minOf(tout.length, i + 120)))?.let { delais.add(it) }
+            }
+            return delais.minOrNull() ?: 120
         }
 
         fun panelInfo(): PanelInfo? {
@@ -710,7 +781,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k8", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k9", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -859,6 +930,12 @@ private class Runner(private val svc: BotService) {
             if (pg != null && taskAvailableScrolling(pg)) {
                 Bot.log("Tâche trouvée après $n tour(s) (${(now() - start) / 1000} s).", 0)
                 return
+            }
+            // Page « limite horaire atteinte » : on ne touche à rien et on attend la fin du minuteur (parfois 45 min).
+            val limite = pg?.limitSeconds()
+            if (limite != null) {
+                attendreFinLimite(limite)
+                continue
             }
             if (loaded == null) {
                 Bot.log("Page pas chargée après ${cfg.pageLoadWait / 10} s : rechargement dans le même onglet.", 2)
