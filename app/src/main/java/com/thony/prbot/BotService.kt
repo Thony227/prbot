@@ -167,7 +167,7 @@ class BotService : AccessibilityService() {
         val b = Bot.browserPkg
         val igp = Cfg.state.value.igPackage
         val raison: String? = when {
-            act == packageName -> "Kaléidoscope est au premier plan"
+            swipe && act == packageName -> "Kaléidoscope est au premier plan"
             act == igp || act.contains("instagram") ->
                 if (swipe) "balayage interdit dans Instagram" else if (!Bot.igPhase) "Instagram hors action demandée" else null
             swipe && b != null && act != b -> "balayage hors navigateur ($act)"
@@ -184,7 +184,7 @@ class BotService : AccessibilityService() {
         return false
     }
 
-    suspend fun tap(x: Int, y: Int, dur: Long = 60): Boolean {
+    suspend fun tap(x: Int, y: Int, dur: Long = 80): Boolean {
         Bot.awaitResume()
         if (!allowed(false)) return false
         Bot.setLed(Led.ACT, 700)

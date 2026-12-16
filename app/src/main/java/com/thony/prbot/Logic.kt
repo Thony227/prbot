@@ -58,13 +58,13 @@ object Tasks {
 
     private val RX_AUTRES_RESEAUX = rx("\\b(youtube|tiktok|snapchat|telegram|twitter|facebook|twitch|discord|threads|spotify|vk|reddit|github)\\b")
     private val RX_PSEUDO = Regex("@[a-z0-9._]+")
-    private val RX_COMMENT = rx("\\b(comment|comments|commenter|commentaire|commentaires|commentez)\\b")
+    private val RX_COMMENT = rx("\\b(comment|comments|commenter|commentaire|commentaires|commentez|comentar|comentario|comentarios|comentario)\\b")
     private val RX_REPOST = rx("\\b(repost|reposter|republication|repartager|repostez)\\b")
-    private val RX_SAVE = rx("\\b(enregistrer|sauvegarder|save|enregistrez)\\b")
-    private val RX_STORY = rx("\\b(story|stories)\\b")
-    private val RX_LIKE = rx("\\b(like|likes|j'aime|aimer|aimez|aime)\\b")
-    private val RX_VUE = rx("\\b(vue|vues|view|views|regarder|regardez|voir|watch)\\b")
-    private val RX_FOLLOW = rx("\\b(abonnement|abonnements|s'abonner|abonner|suivre|follow)\\b")
+    private val RX_SAVE = rx("\\b(enregistrer|sauvegarder|save|enregistrez|guardar|salvar)\\b")
+    private val RX_STORY = rx("\\b(story|stories|historia|historias|hist[óo]ria)\\b")
+    private val RX_LIKE = rx("\\b(like|likes|j'aime|aimer|aimez|aime|me gusta|dar like|curtir|curtida|curtidas)\\b")
+    private val RX_VUE = rx("\\b(vue|vues|view|views|regarder|regardez|voir|watch|ver|mirar|assistir)\\b")
+    private val RX_FOLLOW = rx("\\b(abonnement|abonnements|s'abonner|abonner|suivre|follow|seguir|siga|suscripci[óo]n)\\b")
 
     val RX_PREUVE = rx(
         "(capture d'[ée]cran|screenshot|tangkapan layar|" +
@@ -75,13 +75,13 @@ object Tasks {
         "(aucune capture|pas de capture|aucun screenshot|" +
             "n'est pas n[ée]cessaire|pas n[ée]cessaire|not required|no screenshot)"
     )
-    private val RX_PLACES = rx("(\\d+)\\s*(places?|slots?)\\b")
+    private val RX_PLACES = rx("(\\d+)\\s*(places?|slots?|plazas?|vagas?)\\b")
     private val RX_PLACES_ZERO = rx("(?<!\\d)0\\s*places?\\b")
     private val MSG_PLACES_VIDES = listOf(
         "toutes les places sont prises", "toutes les places sont deja prises",
         "toutes les places sont déjà prises", "plus de place", "aucune place",
         "quelqu'un vient de prendre la dernière place", "mission indisponible",
-        "all the places are taken", "no places left",
+        "all the places are taken", "no places left", "todas las plazas", "no quedan plazas", "todas as vagas",
     )
     private val RX_LIMITE = rx(
         "(limite horaire|limite par heure|heure limite|hourly limit|" +
@@ -95,7 +95,7 @@ object Tasks {
     )
     val TEXTES_DEJA_PRISE = listOf(
         "déjà pris cette tâche", "deja pris cette tache",
-        "vous avez déjà pris", "vous avez deja pris",
+        "vous avez déjà pris", "vous avez deja pris", "ya has tomado esta tarea", "ya tomaste esta tarea",
     )
 
     /** Vrai si le texte annonce que la place est perdue. [strict] : sans la règle "0 place" (listes). */

@@ -99,11 +99,12 @@ private class PanelInfo(val root: Int, val panel: Panel, val snap: Snap) {
     }
 }
 
-private val RX_COMMENCER = rx("\\b(commencer|d[ée]marrer|prendre (la|cette) t[âa]che)\\b")
-private val RX_VERIFIER = rx("\\bv[ée]rifier\\b")
-private val RX_SUIVANTE = rx("t[âa]che suivante")
-private val RX_CONTINUER = rx("^\\s*(continuer|reprendre|continue|resume)\\b.{0,25}$")
-private val RX_CONTINUER_LARGE = rx("\\b(continuer|continue|reprendre)\\b")
+private val RX_COMMENCER = rx("\\b(commencer|d[ée]marrer|prendre (la|cette) t[âa]che|start|begin|take (the|this) task|iniciar|comenzar|empezar|tomar (la|esta) tarea|come[cç]ar|iniciar tarefa)\\b")
+private val RX_VERIFIER = rx("\\b(v[ée]rifier|verify|verificar|comprobar)\\b")
+private val RX_SUIVANTE = rx("t[âa]che suivante|next task|siguiente tarea|pr[óo]xima tarea|pr[óo]xima tarefa|tarea siguiente")
+private val RX_CONTINUER = rx("^\\s*(continuer|reprendre|continue|resume|continuar|reanudar|retomar)\\b.{0,25}$")
+private val RX_CONTINUER_LARGE = rx("\\b(continuer|continue|reprendre|continuar|reanudar|retomar)\\b")
+private val RX_PLACES_PRIX = rx("(places?|plazas?|slots?|vagas?|lugares)\\s*:|\\$\\s*\\d|\\d\\s*(places?|plazas?|slots?|vagas?)\\b")
 private val RX_IG_HREF = Regex("(https?://)?(www\\.)?(l\\.)?instagram\\.com/[^\\s\"'<>)]*", RegexOption.IGNORE_CASE)
 private val RX_FILE_BTN = rx("choisir un fichier|choose file|parcourir|browse|ajouter (une |la )?(photo|capture|image|preuve)|joindre|importer|t[ée]l[ée]verser|upload|capture d.[ée]cran|screenshot|select (a )?(file|image|photo)")
 private val RX_PICK_CONFIRM = rx("^(ajouter|add|terminer|termin[ée]|ok|valider|done|ouvrir|open|s[ée]lectionner|select|choisir|choose)( \\(?\\d+\\)?)?$")
@@ -112,7 +113,7 @@ private val RX_PICK_APP = rx("^(mes fichiers|my files|fichiers|files|documents|g
 private val RX_ONCE = rx("^(une seule fois|just once|seulement cette fois)$")
 private val RX_NOT_THUMB = rx("appareil photo|camera|cam[ée]ra|parcourir|browse|dossier|folder|retour|navigate up|fermer|close|rechercher|search")
 private val RX_ECRAN_ERREUR = rx("une erreur|erreur survenue|r[ée]essayez|something went wrong|try again|session expir|veuillez patienter|please wait|trop de (requ[êe]tes|tentatives)|hors ligne|offline|aucune connexion|no connection|impossible de charger|failed to load")
-private val RX_EN_COURS_MSG = rx("(t[âa]che en cours|vous avez (d[ée]j[àa] )?une t[âa]che|terminez (d'abord )?(votre|la) t[âa]che|finish your current task|task in progress)")
+private val RX_EN_COURS_MSG = rx("(t[âa]che en cours|tarea en curso|tarefa em andamento|vous avez (d[ée]j[àa] )?une t[âa]che|terminez (d'abord )?(votre|la) t[âa]che|finish your current task|task in progress)")
 private val RX_TITRE_RESEAU = rx("\\b(sur|on)\\s+(instagram|linkedin|tiktok|twitter|youtube|facebook|github|telegram|spotify|snapchat|threads|pinterest|reddit|twitch|discord|soundcloud)\\b")
 private val RX_AUTRE_RESEAU = rx("\\b(github|linkedin|tiktok|twitter|x \\(twitter\\)|youtube|facebook|telegram|spotify|snapchat|threads|pinterest|reddit|twitch|discord|soundcloud)\\b")
 
@@ -172,8 +173,25 @@ private class Runner(private val svc: BotService) {
     // ----------------------------------------------------------------- utilitaires
 
     /** Page web (Chrome) : vrai appui tactile, car le clic d'accessibilité est ignoré. Instagram : clic d'accessibilité. */
-    private suspend fun click(n: N): Boolean =
-        if (n.pkg == ig) svc.click(n) else svc.tap(n.cx, n.cy)
+    private suspend fun click(n: N): Boolean {
+        if (n.pkg == ig) return svc.click(n)
+        // Page web : vrai appui tactile ; si l'écran ne change pas du tout (certains téléphones/versions de Chrome
+        // ignorent le geste), on réessaie une fois avec le clic d'accessibilité, puis avec un appui plus long.
+        val avant = svc.snap()?.allText()?.hashCode()
+        val ok = svc.tap(n.cx, n.cy)
+        if (!ok || avant == null) return ok
+        delay(650)
+        val apres = svc.snap()
+        if (apres == null || apres.pkg != n.pkg || apres.allText().hashCode() != avant) return true
+        Bot.log("Appui sans effet visible : j'essaie une autre méthode de clic.", 0)
+        if (svc.clickNode(n)) {
+            delay(650)
+            val s3 = svc.snap()
+            if (s3 == null || s3.pkg != n.pkg || s3.allText().hashCode() != avant) return true
+        }
+        svc.tap(n.cx, n.cy, 160)
+        return true
+    }
 
     /** Clé d'une action : un lien « touché à l'écran » (tap:…) est identique d'une lecture à l'autre. */
     private fun cleAct(a: Act): Pair<String, String> =
@@ -321,9 +339,12 @@ private class Runner(private val svc: BotService) {
             // Certaines versions de PR.social exposent le texte de la carte sans marquer
             // le nœud comme clickable. On lit donc les nœuds visibles, puis on touche
             // leur centre (comme pour les boutons web) au lieu d'exiger clickable=true.
-            val cands = s.nodes.filter { it.enabled && isWeb(it) && it.w > 20 && it.h > 10 }
+            val base = s.nodes.filter { it.enabled && isWeb(it) && it.w > 20 && it.h > 10 }
                 .map { it to s.subNorm(it.idx) }
-                .filter { (_, st) -> st.length in 12..260 && st.contains("instagram") && !autreReseau(st) && Tasks.type(st) != null && rx("places?\\s*:|\\$\\s*\\d").containsMatchIn(st) }
+                .filter { (_, st) -> st.length in 12..260 && st.contains("instagram") && !autreReseau(st) && Tasks.type(st) != null }
+            // Idéal : la carte affiche aussi les places ou le prix. Sinon (autre langue / autre mise en page) on accepte quand même.
+            val strict = base.filter { (_, st) -> RX_PLACES_PRIX.containsMatchIn(st) }
+            val cands = if (strict.isNotEmpty()) strict else base
             val ids = cands.map { it.first.idx }.toSet()
             return cands.filter { (n, _) -> s.descendants(n.idx).none { it.idx in ids } }
                 .map { (n, st) -> Row(st.take(90), st, n) }
@@ -441,6 +462,11 @@ private class Runner(private val svc: BotService) {
                 }
             }
             delay(150)
+        }
+        // Certains téléphones signalent à tort le bouton comme « désactivé » : on le touche quand même (sans danger s'il l'est vraiment).
+        page()?.find(re, maxLen, enabledOnly = false)?.let { n ->
+            Bot.log("Bouton '$label' vu (état désactivé non fiable) : je le touche.", 0)
+            if (click(n)) return true
         }
         // Le bouton n'est pas dans l'arbre d'accessibilité : on le cherche à l'écran par lecture de texte.
         if (ocrTap(re, label)) return true

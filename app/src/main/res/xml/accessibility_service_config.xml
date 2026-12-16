@@ -6,6 +6,7 @@
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
     android:canTakeScreenshot="true"
+    android:isAccessibilityTool="true"
     android:description="@string/service_description"
     android:notificationTimeout="200"
     android:settingsActivity="com.thony.prbot.MainActivity" />

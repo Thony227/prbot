@@ -106,7 +106,7 @@ object Reader {
     private var maxNodes = 3000
 
     fun snapshot(root: AccessibilityNodeInfo, lite: Boolean = false): Snap {
-        maxNodes = if (lite) 1100 else 3000
+        maxNodes = if (lite) 1800 else 3000
         val out = ArrayList<N>(300)
         walk(root, -1, 0, out)
         return Snap((root.packageName ?: "").toString(), out)
