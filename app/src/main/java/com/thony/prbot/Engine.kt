@@ -182,8 +182,11 @@ private class Runner(private val svc: BotService) {
         if (avant == null) return ok
         if (!ok) {
             Bot.log("Appui tactile refusé par le téléphone (geste annulé) à (${n.cx},${n.cy}).", 2)
+            delay(500)
+            if (changed(n, avant)) return true
         } else {
-            delay(650)
+            // On laisse à la page le temps de réagir avant d'essayer autre chose (évite un double appui).
+            delay(1100)
             if (changed(n, avant)) return true
         }
         Bot.log("Appui sans effet à (${n.cx},${n.cy}) zone=${n.r.toShortString()} écran=${svc.screenW}x${svc.screenH} : autre méthode.", 2)
@@ -356,9 +359,9 @@ private class Runner(private val svc: BotService) {
             // Certaines versions de PR.social exposent le texte de la carte sans marquer
             // le nœud comme clickable. On lit donc les nœuds visibles, puis on touche
             // leur centre (comme pour les boutons web) au lieu d'exiger clickable=true.
-            val base = s.nodes.filter { it.enabled && isWeb(it) && it.w > 20 && it.h > 10 }
+            val base = s.nodes.filter { it.enabled && isWeb(it) && it.w > 20 && it.h > 10 && it.h < svc.screenH * 0.28 }
                 .map { it to s.subNorm(it.idx) }
-                .filter { (_, st) -> st.length in 12..260 && st.contains("instagram") && !autreReseau(st) && Tasks.type(st) != null }
+                .filter { (_, st) -> st.length in 12..260 && st.contains("instagram") && st.contains("@") && !autreReseau(st) && Tasks.type(st) != null }
             // Idéal : la carte affiche aussi les places ou le prix. Sinon (autre langue / autre mise en page) on accepte quand même.
             val strict = base.filter { (_, st) -> RX_PLACES_PRIX.containsMatchIn(st) }
             val cands = if (strict.isNotEmpty()) strict else base

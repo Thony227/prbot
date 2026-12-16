@@ -184,16 +184,21 @@ class BotService : AccessibilityService() {
         return false
     }
 
-    /** [bouge] : le doigt glisse d'un pixel (certains téléphones ignorent un appui totalement immobile). */
-    suspend fun tap(x: Int, y: Int, dur: Long = 80, bouge: Boolean = false): Boolean {
+    /**
+     * Appui tactile. Certains téléphones (Huawei/Honor sous Android 8…) annulent un appui totalement immobile :
+     * le doigt glisse donc d'un pixel, et un 2e essai plus long est fait si le geste est quand même annulé.
+     */
+    suspend fun tap(x: Int, y: Int, dur: Long = 100, bouge: Boolean = true): Boolean {
         Bot.awaitResume()
         if (!allowed(false)) return false
         Bot.setLed(Led.ACT, 700)
-        val p = Path().apply {
+        fun chemin(d: Float) = Path().apply {
             moveTo(x.toFloat(), y.toFloat())
-            if (bouge) lineTo(x.toFloat() + 1f, y.toFloat() + 1f)
+            if (bouge) lineTo(x.toFloat() + d, y.toFloat() + d)
         }
-        return gesture(p, dur)
+        if (gesture(chemin(1f), dur)) return true
+        delay(150)
+        return gesture(chemin(2f), dur + 40)
     }
 
     /** Clic d'accessibilité complet : focus puis clic sur l'élément ou son premier parent cliquable. */
@@ -219,11 +224,11 @@ class BotService : AccessibilityService() {
     suspend fun doubleTap(x: Int, y: Int): Boolean {
         Bot.awaitResume()
         if (!allowed(false)) return false
-        val p1 = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
-        val p2 = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val p1 = Path().apply { moveTo(x.toFloat(), y.toFloat()); lineTo(x + 1f, y + 1f) }
+        val p2 = Path().apply { moveTo(x.toFloat(), y.toFloat()); lineTo(x + 1f, y + 1f) }
         val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(p1, 0, 40))
-            .addStroke(GestureDescription.StrokeDescription(p2, 130, 40))
+            .addStroke(GestureDescription.StrokeDescription(p1, 0, 50))
+            .addStroke(GestureDescription.StrokeDescription(p2, 150, 50))
             .build()
         return dispatch(g)
     }
