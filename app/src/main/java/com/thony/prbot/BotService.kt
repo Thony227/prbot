@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -148,13 +149,44 @@ class BotService : AccessibilityService() {
     /** Clic par l'API, sinon appui tactile au centre de l'élément. */
     suspend fun click(n: N): Boolean {
         Bot.awaitResume()
+        if (!allowed(false)) return false
         Bot.setLed(Led.ACT, 700)
         if (clickNode(n)) return true
         return tap(n.cx, n.cy)
     }
 
+    private var lastBlockLog = 0L
+
+    /**
+     * Garde-fou : le bot ne touche JAMAIS qu'au navigateur (pr.social).
+     * Instagram n'est touché que pendant l'action demandée (Bot.igPhase) et n'est JAMAIS balayé
+     * (sinon on change de reel ou on actualise le fil). Rien n'est touché dans les autres applis.
+     */
+    private suspend fun allowed(swipe: Boolean): Boolean {
+        val act = activePkg() ?: return true
+        val b = Bot.browserPkg
+        val igp = Cfg.state.value.igPackage
+        val raison: String? = when {
+            act == packageName -> "Kaléidoscope est au premier plan"
+            act == igp || act.contains("instagram") ->
+                if (swipe) "balayage interdit dans Instagram" else if (!Bot.igPhase) "Instagram hors action demandée" else null
+            swipe && b != null && act != b -> "balayage hors navigateur ($act)"
+            swipe && b == null && (act.contains("launcher") || act.contains("systemui") || act.contains("home")) -> "balayage hors navigateur ($act)"
+            else -> null
+        }
+        if (raison == null) return true
+        val t = System.currentTimeMillis()
+        if (t - lastBlockLog > 4000) {
+            lastBlockLog = t
+            Bot.log("Geste ignoré : $raison.", 0)
+        }
+        delay(350)
+        return false
+    }
+
     suspend fun tap(x: Int, y: Int, dur: Long = 60): Boolean {
         Bot.awaitResume()
+        if (!allowed(false)) return false
         Bot.setLed(Led.ACT, 700)
         val p = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         return gesture(p, dur)
@@ -162,6 +194,7 @@ class BotService : AccessibilityService() {
 
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, dur: Long = 250): Boolean {
         Bot.awaitResume()
+        if (!allowed(true)) return false
         Bot.setLed(Led.ACT, 500)
         val p = Path().apply {
             moveTo(x1.toFloat(), y1.toFloat())
@@ -172,6 +205,7 @@ class BotService : AccessibilityService() {
 
     suspend fun doubleTap(x: Int, y: Int): Boolean {
         Bot.awaitResume()
+        if (!allowed(false)) return false
         val p1 = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         val p2 = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         val g = GestureDescription.Builder()

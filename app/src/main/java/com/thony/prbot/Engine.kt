@@ -133,7 +133,15 @@ private class Runner(private val svc: BotService) {
     private val own: String = svc.packageName
     private val det get() = IgDetect(ig, svc.screenW, svc.screenH)
 
-    private var browserPkg: String? = null
+    private var browserPkg: String?
+        get() = Bot.browserPkg
+        set(v) { Bot.browserPkg = v }
+    private var lastRecover = 0L
+
+    init {
+        Bot.browserPkg = null
+        Bot.igPhase = false
+    }
     private val ignorees = HashSet<String>()
     private val limitesType = HashMap<String, Long>()
     private var limiteGlobale = 0L
@@ -404,6 +412,12 @@ private class Runner(private val svc: BotService) {
         Bot.awaitResume()
         Bot.setLed(Led.READ)
         val s = svc.snap() ?: return null
+        if (s.pkg == ig && !Bot.igPhase && browserPkg != null && now() - lastRecover > 2500) {
+            // Instagram au premier plan en dehors de l'action demandée : on revient au navigateur, sans rien toucher.
+            lastRecover = now()
+            Bot.log("Instagram est resté ouvert : retour au navigateur.", 0)
+            ensureBrowser()
+        }
         if (s.pkg == ig || s.pkg == own) return null
         return Page(s)
     }
@@ -1939,6 +1953,15 @@ private class Runner(private val svc: BotService) {
     }
 
     private suspend fun igDo(a: Act, panel: Panel): String {
+        Bot.igPhase = true
+        try {
+            return igDoInner(a, panel)
+        } finally {
+            Bot.igPhase = false
+        }
+    }
+
+    private suspend fun igDoInner(a: Act, panel: Panel): String {
         val (err, ns0) = igOpen(a)
         if (err != null) return err
         var ns = ns0 ?: return "echec"

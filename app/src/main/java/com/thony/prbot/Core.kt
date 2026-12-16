@@ -41,6 +41,10 @@ enum class Led(val argb: Int, val label: String, val prio: Int) {
 
 /** État partagé entre le moteur, le service et l'interface. */
 object Bot {
+    /** Navigateur utilisé pour pr.social (partagé avec le garde-fou des gestes). */
+    @Volatile var browserPkg: String? = null
+    /** Vrai uniquement pendant l'action Instagram demandée (suivre, aimer…) : seule fenêtre où l'on touche Instagram. */
+    @Volatile var igPhase: Boolean = false
     val led = MutableStateFlow(Led.IDLE)
     /** Mode léger : lectures d'écran réduites et animations simplifiées (téléphones lents). */
     val lite = MutableStateFlow(false)
