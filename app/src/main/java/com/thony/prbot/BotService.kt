@@ -184,12 +184,25 @@ class BotService : AccessibilityService() {
         return false
     }
 
-    suspend fun tap(x: Int, y: Int, dur: Long = 80): Boolean {
+    /** [bouge] : le doigt glisse d'un pixel (certains téléphones ignorent un appui totalement immobile). */
+    suspend fun tap(x: Int, y: Int, dur: Long = 80, bouge: Boolean = false): Boolean {
         Bot.awaitResume()
         if (!allowed(false)) return false
         Bot.setLed(Led.ACT, 700)
-        val p = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val p = Path().apply {
+            moveTo(x.toFloat(), y.toFloat())
+            if (bouge) lineTo(x.toFloat() + 1f, y.toFloat() + 1f)
+        }
         return gesture(p, dur)
+    }
+
+    /** Clic d'accessibilité complet : focus puis clic sur l'élément ou son premier parent cliquable. */
+    fun clickDeep(n: N): Boolean {
+        try {
+            n.info.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+        } catch (_: Throwable) {
+        }
+        return clickNode(n)
     }
 
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, dur: Long = 250): Boolean {

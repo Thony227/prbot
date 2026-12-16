@@ -175,22 +175,39 @@ private class Runner(private val svc: BotService) {
     /** Page web (Chrome) : vrai appui tactile, car le clic d'accessibilité est ignoré. Instagram : clic d'accessibilité. */
     private suspend fun click(n: N): Boolean {
         if (n.pkg == ig) return svc.click(n)
-        // Page web : vrai appui tactile ; si l'écran ne change pas du tout (certains téléphones/versions de Chrome
-        // ignorent le geste), on réessaie une fois avec le clic d'accessibilité, puis avec un appui plus long.
+        // Page web : vrai appui tactile ; si l'écran ne change pas, on essaie d'autres méthodes l'une après l'autre
+        // (certains téléphones / versions d'Android ignorent l'une ou l'autre) et on le note dans le journal.
         val avant = svc.snap()?.allText()?.hashCode()
         val ok = svc.tap(n.cx, n.cy)
-        if (!ok || avant == null) return ok
-        delay(650)
-        val apres = svc.snap()
-        if (apres == null || apres.pkg != n.pkg || apres.allText().hashCode() != avant) return true
-        Bot.log("Appui sans effet visible : j'essaie une autre méthode de clic.", 0)
-        if (svc.clickNode(n)) {
+        if (avant == null) return ok
+        if (!ok) {
+            Bot.log("Appui tactile refusé par le téléphone (geste annulé) à (${n.cx},${n.cy}).", 2)
+        } else {
             delay(650)
-            val s3 = svc.snap()
-            if (s3 == null || s3.pkg != n.pkg || s3.allText().hashCode() != avant) return true
+            if (changed(n, avant)) return true
         }
-        svc.tap(n.cx, n.cy, 160)
+        Bot.log("Appui sans effet à (${n.cx},${n.cy}) zone=${n.r.toShortString()} écran=${svc.screenW}x${svc.screenH} : autre méthode.", 2)
+        if (svc.clickDeep(n)) {
+            delay(650)
+            if (changed(n, avant)) {
+                Bot.log("Le clic d'accessibilité a fonctionné sur ce téléphone.", 1)
+                return true
+            }
+        }
+        svc.tap(n.cx, n.cy, 110, bouge = true)
+        delay(650)
+        if (changed(n, avant)) {
+            Bot.log("L'appui avec léger glissement a fonctionné sur ce téléphone.", 1)
+            return true
+        }
+        svc.tap(n.cx, n.cy, 700)
+        delay(500)
         return true
+    }
+
+    private fun changed(n: N, avant: Int): Boolean {
+        val apres = svc.snap()
+        return apres == null || apres.pkg != n.pkg || apres.allText().hashCode() != avant
     }
 
     /** Clé d'une action : un lien « touché à l'écran » (tap:…) est identique d'une lecture à l'autre. */
