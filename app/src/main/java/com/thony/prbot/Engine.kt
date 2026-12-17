@@ -783,7 +783,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k10", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k11", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -1781,7 +1781,7 @@ private class Runner(private val svc: BotService) {
                     }
                     if (vite) {
                         // Pas une vraie erreur : PR.SOCIAL demande d'attendre quelques secondes, puis de toucher « Revérifier ».
-                        if (tropVite >= 10) {
+                        if (tropVite >= 25) {
                             Bot.log("PR.SOCIAL répond « trop vite » même après plusieurs attentes : j'arrête cette tâche.", 2)
                             return "echec"
                         }
@@ -1823,16 +1823,12 @@ private class Runner(private val svc: BotService) {
         return "echec"
     }
 
-    /** Attente avant de toucher « Revérifier » quand pr.social dit « Un peu trop vite » (8 s, puis un peu plus à chaque fois). */
+    /** « Un peu trop vite » : on retouche « Revérifier » tout de suite (juste le temps que le bouton se réactive). */
     private suspend fun pauseTropVite(fois: Int) {
-        val sec = (6 + 4 * fois).coerceAtMost(26)
-        Bot.log("PR.SOCIAL : « un peu trop vite ». J'attends $sec s puis je touche Revérifier.", 0)
-        val fin = now() + sec * 1000L
-        while (now() < fin) {
-            status("Trop vite — Revérifier dans ${((fin - now()) / 1000) + 1} s")
-            delay(500)
-            waitIfPaused()
-        }
+        Bot.log("PR.SOCIAL : « un peu trop vite » → je touche Revérifier immédiatement (essai $fois).", 0)
+        status("Revérifier (essai $fois)")
+        delay(700)
+        waitIfPaused()
     }
 
     // ----------------------------------------------------------------- Mission : choisir une ligne
