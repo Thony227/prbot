@@ -100,7 +100,9 @@ private class PanelInfo(val root: Int, val panel: Panel, val snap: Snap) {
 }
 
 private val RX_COMMENCER = rx("\\b(commencer|d[ée]marrer|prendre (la|cette) t[âa]che|start|begin|take (the|this) task|iniciar|comenzar|empezar|tomar (la|esta) tarea|come[cç]ar|iniciar tarefa)\\b")
-private val RX_VERIFIER = rx("\\b(v[ée]rifier|verify|verificar|comprobar)\\b")
+private val RX_VERIFIER = rx("\\b((re|r[ée])?v[ée]rifier|re-?verify|verify|(re)?verificar|comprobar)\\b")
+/** « Un peu trop vite — Veuillez patienter quelques secondes, puis vérifiez de nouveau. » */
+private val RX_TROP_VITE = rx("trop vite|patienter quelques secondes|v[ée]rifiez de nouveau|too fast|a few seconds|demasiado r[aá]pido|unos segundos")
 private val RX_SUIVANTE = rx("t[âa]che suivante|next task|siguiente tarea|pr[óo]xima tarea|pr[óo]xima tarefa|tarea siguiente")
 private val RX_CONTINUER = rx("^\\s*(continuer|reprendre|continue|resume|continuar|reanudar|retomar)\\b.{0,25}$")
 private val RX_CONTINUER_LARGE = rx("\\b(continuer|continue|reprendre|continuar|reanudar|retomar)\\b")
@@ -781,7 +783,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k9", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k10", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -1728,7 +1730,9 @@ private class Runner(private val svc: BotService) {
 
     private suspend fun verify(box: ProofBox? = null): String {
         var clics = 0
-        for (essai in 1..6) {
+        var tropVite = 0
+        var inconnus = 0
+        for (essai in 1..30) {
             val end = now() + if (essai == 1) 4500 else 2500
             var etat: String? = null
             while (now() < end && etat == null) {
@@ -1749,14 +1753,24 @@ private class Runner(private val svc: BotService) {
                         else if (attachProof(pr)) Bot.log("Capture d'écran jointe à la tâche.", 1)
                         else Bot.log("Impossible de joindre la capture : je tente quand même Vérifier.", 2)
                     }
+                    // « Un peu trop vite » déjà affiché : on laisse passer quelques secondes avant de revérifier.
+                    if (page()?.let { RX_TROP_VITE.containsMatchIn(Txt.norm(it.s.allText())) } == true) {
+                        pauseTropVite(++tropVite)
+                    }
                     clics++
-                    Bot.log("[8/9] Je touche Vérifier.", 0)
+                    Bot.log("[8/9] Je touche ${if (tropVite > 0) "Revérifier" else "Vérifier"}.", 0)
                     if (!clickBtn(RX_VERIFIER, "Vérifier")) continue
                     val fin = now() + 6000
                     var apres: String? = null
+                    var vite = false
                     while (now() < fin) {
                         val pg = page()
                         apres = pg?.let { stateOf(it) }
+                        if (pg != null && RX_TROP_VITE.containsMatchIn(Txt.norm(pg.s.allText())) && pg.find(RX_VERIFIER) != null &&
+                            !RX_ENVOYEE.containsMatchIn(Txt.norm(pg.s.allText()))) {
+                            vite = true
+                            break
+                        }
                         if (pg != null && RX_ENVOYEE.containsMatchIn(Txt.norm(pg.s.allText()))) {
                             Bot.log("PR.SOCIAL confirme : « envoyée pour vérification ».", 1)
                             return "ok"
@@ -1764,6 +1778,16 @@ private class Runner(private val svc: BotService) {
                         if (apres == "suivante" || apres == "etape") break
                         if (pg != null && pg.panelInfo() == null && pg.find(RX_VERIFIER) == null) break
                         delay(200)
+                    }
+                    if (vite) {
+                        // Pas une vraie erreur : PR.SOCIAL demande d'attendre quelques secondes, puis de toucher « Revérifier ».
+                        if (tropVite >= 10) {
+                            Bot.log("PR.SOCIAL répond « trop vite » même après plusieurs attentes : j'arrête cette tâche.", 2)
+                            return "echec"
+                        }
+                        clics--
+                        pauseTropVite(++tropVite)
+                        continue
                     }
                     if (apres == "suivante") return clickNext()
                     if (apres == "etape") return "suite"
@@ -1792,10 +1816,23 @@ private class Runner(private val svc: BotService) {
                     continue
                 }
             }
+            if (++inconnus > 6) break
             refreshPage()
             delay(600)
         }
         return "echec"
+    }
+
+    /** Attente avant de toucher « Revérifier » quand pr.social dit « Un peu trop vite » (8 s, puis un peu plus à chaque fois). */
+    private suspend fun pauseTropVite(fois: Int) {
+        val sec = (6 + 4 * fois).coerceAtMost(26)
+        Bot.log("PR.SOCIAL : « un peu trop vite ». J'attends $sec s puis je touche Revérifier.", 0)
+        val fin = now() + sec * 1000L
+        while (now() < fin) {
+            status("Trop vite — Revérifier dans ${((fin - now()) / 1000) + 1} s")
+            delay(500)
+            waitIfPaused()
+        }
     }
 
     // ----------------------------------------------------------------- Mission : choisir une ligne
