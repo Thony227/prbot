@@ -557,7 +557,17 @@ private class Runner(private val svc: BotService) {
 
     private suspend fun clickBtn(re: Regex, label: String, timeoutMs: Long = 4000, maxLen: Int = 40): Boolean {
         val end = now() + timeoutMs
+        val hints = listOf(label.lowercase().drop(2).take(6))
         while (now() < end) {
+            // Mode léger : lecture ciblée (très rapide) avant la lecture complète de l'écran.
+            if (Bot.lite.value) {
+                Bot.awaitResume()
+                val q = svc.quickFind(hints, re, maxLen, browserPkg)
+                if (q != null && click(q)) {
+                    Bot.log("Bouton '$label' touché (lecture rapide).", 0)
+                    return true
+                }
+            }
             val pg = page()
             val n = pg?.find(re, maxLen)
             if (n != null) {
@@ -578,6 +588,23 @@ private class Runner(private val svc: BotService) {
         // Jamais de clic à l'aveugle : si le bouton n'est ni dans l'arbre ni à l'écran, on ne touche à rien.
         Bot.log("Bouton '$label' introuvable.", 2)
         return false
+    }
+
+    /** Vue par capture : détecte la page « limite horaire » même quand l'arbre d'accessibilité est illisible. Android 11+. */
+    private suspend fun visionLimitSeconds(): Int? {
+        if (android.os.Build.VERSION.SDK_INT < 30) return null
+        Overlay.hideForShot(true)
+        nap(120L)
+        val bmp = try { svc.screenshot() } finally { Overlay.hideForShot(false) } ?: return null
+        try {
+            val txt = Txt.norm(Ocr.read(bmp).joinToString(" ") { it.text })
+            if (!RX_PAGE_LIMITE.containsMatchIn(txt)) return null
+            Bot.log("Vue par lecture d'écran : page « limite horaire » reconnue.", 1)
+            val i = txt.indexOf("limite horaire")
+            return (if (i >= 0) parseDuree(txt.substring(maxOf(0, i - 80), minOf(txt.length, i + 120))) else null) ?: 120
+        } finally {
+            bmp.recycle()
+        }
     }
 
     /** Lit l'écran (capture + reconnaissance de texte) et touche la ligne qui correspond. Android 11+. */
@@ -788,7 +815,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k12", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k13", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -963,6 +990,10 @@ private class Runner(private val svc: BotService) {
                 continue
             }
             if (loaded == null) {
+                visionLimitSeconds()?.let {
+                    attendreFinLimite(it)
+                    continue
+                }
                 Bot.log("Page pas chargée après ${cfg.pageLoadWait / 10} s : rechargement dans le même onglet.", 2)
                 reloadSameTab()
                 nap(5000L)

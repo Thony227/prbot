@@ -10,6 +10,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -93,6 +94,37 @@ class BotService : AccessibilityService() {
         } catch (_: Throwable) {
             null
         }
+    }
+
+    /**
+     * Lecture ciblée ultra-rapide : demande directement à Android les éléments dont le texte contient un mot,
+     * sans parcourir tout l'écran (beaucoup plus léger sur un téléphone lent). Page web uniquement.
+     */
+    fun quickFind(hints: List<String>, re: Regex, maxLen: Int, pkgWanted: String?): N? {
+        val root = try { rootInActiveWindow } catch (_: Throwable) { null } ?: return null
+        val pkg = root.packageName?.toString() ?: return null
+        if (pkgWanted != null && pkg != pkgWanted) return null
+        var best: N? = null
+        for (h in hints) {
+            val list = try { root.findAccessibilityNodeInfosByText(h) } catch (_: Throwable) { null } ?: continue
+            for (info in list) {
+                if (!info.isVisibleToUser || !info.isEnabled) continue
+                val id = (info.viewIdResourceName ?: "").lowercase()
+                if (id.startsWith("$pkg:id/")) continue
+                val txt = (info.text ?: info.contentDescription ?: "").toString()
+                if (txt.length > maxLen || !re.containsMatchIn(Txt.norm(txt))) continue
+                val rc = Rect()
+                info.getBoundsInScreen(rc)
+                if (rc.width() <= 0 || rc.height() <= 0) continue
+                val n = N(
+                    0, -1, 0, pkg, (info.className ?: "").toString().lowercase(), id,
+                    (info.text ?: "").toString(), (info.contentDescription ?: "").toString(), "",
+                    info.isClickable, info.isSelected, info.isChecked, true, false, rc, info,
+                )
+                if (best == null || n.cy > best.cy) best = n
+            }
+        }
+        return best
     }
 
     private fun fallbackRoot(): AccessibilityNodeInfo? = try {
@@ -450,18 +482,19 @@ class GlyphView(ctx: Context, var kind: Int) : View(ctx) {
     }
 }
 
-/** Pastille flottante : témoin lumineux d'état + Pause/Reprise + Stop. Garde aussi l'écran allumé. */
+/** Pastille flottante façon « île dynamique » : petite capsule noire, qui s'agrandit au toucher. */
 object Overlay {
     private var wm: WindowManager? = null
     private var root: LinearLayout? = null
     private var scope: CoroutineScope? = null
+    private var ouvert = false
 
     suspend fun hideForShot(hide: Boolean) {
         withContext(Dispatchers.Main) { root?.alpha = if (hide) 0f else 1f }
     }
 
-    private fun round(color: Int): GradientDrawable = GradientDrawable().apply {
-        cornerRadius = 60f
+    private fun round(color: Int, r: Float = 60f): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = r
         setColor(color)
     }
 
@@ -476,37 +509,74 @@ object Overlay {
         try {
             val w = svc.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val d = svc.resources.displayMetrics.density
+            fun dp(v: Int) = (v * d).toInt()
             val led = View(svc).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Led.IDLE.argb)
-                    setStroke(3, 0x66FFFFFF)
-                }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Led.IDLE.argb) }
             }
             val label = TextView(svc).apply {
-                text = "KALÉIDOSCOPE"
-                setTextColor(0xFFFFE9E9.toInt())
+                text = "Kaléidoscope"
+                setTextColor(0xFFFFFFFF.toInt())
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
-                textSize = 11f
-                setPadding((8 * d).toInt(), 0, (10 * d).toInt(), 0)
+                textSize = 12f
+                maxLines = 1
+                setPadding(dp(8), 0, dp(4), 0)
             }
-            val pauseBtn = glyphButton(svc, 0, 0xFF8A6A00.toInt()) {
-                if (Bot.running.value) Engine.togglePause()
-            }
-            val stopBtn = glyphButton(svc, 2, 0xFFA01830.toInt()) { Engine.stop() }
-            val box = LinearLayout(svc).apply {
+            val header = LinearLayout(svc).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding((12 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt())
-                background = GradientDrawable().apply {
-                    cornerRadius = 80f
-                    setColor(0xEE0B0205.toInt())
-                    setStroke(3, 0xFFB3122B.toInt())
-                }
-                addView(led, LinearLayout.LayoutParams((18 * d).toInt(), (18 * d).toInt()))
+                addView(led, LinearLayout.LayoutParams(dp(10), dp(10)))
                 addView(label)
-                addView(pauseBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * d).toInt() })
+            }
+            val statusTv = TextView(svc).apply {
+                setTextColor(0xFFC9B3B6.toInt())
+                textSize = 11f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                maxWidth = dp(230)
+            }
+            val statsTv = TextView(svc).apply {
+                setTextColor(0xFFFFFFFF.toInt())
+                textSize = 11f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }
+            val pauseBtn = glyphButton(svc, 0, 0xFF3A2C00.toInt()) { if (Bot.running.value) Engine.togglePause() }
+            val stopBtn = glyphButton(svc, 2, 0xFF5A0E1A.toInt()) { Engine.stop() }
+            val buttons = LinearLayout(svc).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                addView(pauseBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(10) })
                 addView(stopBtn)
+            }
+            val extra = LinearLayout(svc).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                visibility = View.GONE
+                setPadding(0, dp(6), 0, 0)
+                addView(statusTv)
+                addView(statsTv, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2); bottomMargin = dp(6) })
+                addView(buttons)
+            }
+            val box = LinearLayout(svc).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(14), dp(7), dp(14), dp(7))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(22).toFloat()
+                    setColor(0xFF000000.toInt())
+                    setStroke(dp(1), 0x40FFFFFF)
+                }
+                addView(header)
+                addView(extra)
+            }
+            val autoClose = Runnable {
+                ouvert = false
+                extra.visibility = View.GONE
+            }
+            header.setOnClickListener {
+                ouvert = !ouvert
+                extra.visibility = if (ouvert) View.VISIBLE else View.GONE
+                box.removeCallbacks(autoClose)
+                if (ouvert) box.postDelayed(autoClose, 5000)
             }
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -517,9 +587,9 @@ object Overlay {
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT,
             ).apply {
-                gravity = Gravity.TOP or Gravity.END
-                x = 10
-                y = 70
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                x = 0
+                y = dp(30)
             }
             w.addView(box, lp)
             wm = w
@@ -536,12 +606,15 @@ object Overlay {
                     val show = a[4] as Boolean
                     box.visibility = if (show && run) View.VISIBLE else View.GONE
                     (led.background as? GradientDrawable)?.setColor(l.argb)
-                    label.text = "${l.label}  ${st.ok}/${st.ok + st.fail}"
+                    (box.background as? GradientDrawable)?.setStroke(dp(1), (l.argb and 0x00FFFFFF) or 0x66000000)
+                    label.text = "${l.label} · ${st.ok}"
+                    statsTv.text = "${st.ok} validées · $" + "%.4f".format(st.earned) + " · ${st.fail} échec(s)"
                     pauseBtn.kind = if (pau) 1 else 0
                     pauseBtn.invalidate()
-                    (pauseBtn.background as? GradientDrawable)?.setColor(if (pau) 0xFF0F7A3A.toInt() else 0xFF8A6A00.toInt())
+                    (pauseBtn.background as? GradientDrawable)?.setColor(if (pau) 0xFF0F5A2C.toInt() else 0xFF3A2C00.toInt())
                 }
             }
+            ui.launch { Bot.status.collect { statusTv.text = it } }
             // Le témoin doit aussi se remettre à « lecture/inactif » quand rien ne le met à jour.
             ui.launch {
                 while (true) {

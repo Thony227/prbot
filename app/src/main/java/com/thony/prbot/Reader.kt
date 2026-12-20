@@ -127,7 +127,7 @@ object Reader {
                 cls = (info.className ?: "").toString().lowercase(),
                 id = (info.viewIdResourceName ?: "").lowercase(),
                 text = (info.text ?: "").toString(),
-                desc = (info.contentDescription ?: "").toString(),
+                desc = descOf(info),
                 url = if (info.isClickable || (info.text?.contains("instagram", true) == true)) urlOf(info) else "",
                 clickable = info.isClickable,
                 selected = info.isSelected,
@@ -141,6 +141,22 @@ object Reader {
         for (i in 0 until info.childCount) {
             val c = info.getChild(i) ?: continue
             walk(c, idx, depth + 1, out)
+        }
+    }
+
+    /** Description enrichie : contentDescription, sinon infobulle / état / indice (selon la version d'Android). */
+    private fun descOf(info: AccessibilityNodeInfo): String {
+        val d = info.contentDescription?.toString().orEmpty()
+        if (d.isNotEmpty() || !info.text.isNullOrEmpty()) return d
+        return try {
+            val sdk = android.os.Build.VERSION.SDK_INT
+            var x: CharSequence? = null
+            if (sdk >= 30) x = info.stateDescription
+            if (x.isNullOrEmpty() && sdk >= 28) x = info.tooltipText
+            if (x.isNullOrEmpty() && sdk >= 26) x = info.hintText
+            x?.toString().orEmpty()
+        } catch (_: Throwable) {
+            ""
         }
     }
 
