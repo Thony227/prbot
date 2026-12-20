@@ -105,9 +105,19 @@ data class Config(
     val igPackage: String = "com.instagram.android",
     val browser: String = "",          // "" = Chrome
     val siteUrl: String = "https://pr.social/tasks?net=instagram",
+    val liteMode: Int = 0,             // 0 = auto, 1 = toujours léger (téléphone lent), 2 = jamais
+    val clickMode: Int = 0,            // 0 = auto, 1 = appui tactile d'abord, 2 = clic d'accessibilité d'abord
+    val reverifyMax: Int = 25,         // essais de « Revérifier » après « un peu trop vite »
+    val reverifyDelay: Int = 7,        // délai avant Revérifier (dixièmes de s)
+    val limitExtra: Int = 20,          // marge ajoutée à la fin d'une limite horaire (s)
+    val unknownReload: Int = 15,       // écran inconnu : actualiser après N secondes
+    val proofTasks: Boolean = true,    // faire aussi les tâches qui demandent une capture
+    val keepAwake: Boolean = true,     // garder l'écran allumé pendant le bot
+    val stopAfter: Int = 0,            // arrêter le bot après N tâches validées (0 = jamais)
+    val dedupHours: Int = 6,           // ne pas refaire la même cible pendant N heures
 ) {
     /** Multiplicateur de délais : plus petit = plus rapide. */
-    val speed: Double get() = 100.0 / speedPct.coerceIn(20, 400)
+    val speed: Double get() = 100.0 / speedPct.coerceIn(20, 600)
 }
 
 object Cfg {
@@ -142,6 +152,16 @@ object Cfg {
             igPackage = sp.getString("igPackage", d.igPackage) ?: d.igPackage,
             browser = sp.getString("browser", d.browser) ?: d.browser,
             siteUrl = sp.getString("siteUrl", d.siteUrl) ?: d.siteUrl,
+            liteMode = sp.getInt("liteMode", d.liteMode),
+            clickMode = sp.getInt("clickMode", d.clickMode),
+            reverifyMax = sp.getInt("reverifyMax", d.reverifyMax),
+            reverifyDelay = sp.getInt("reverifyDelay", d.reverifyDelay),
+            limitExtra = sp.getInt("limitExtra", d.limitExtra),
+            unknownReload = sp.getInt("unknownReload", d.unknownReload),
+            proofTasks = sp.getBoolean("proofTasks", d.proofTasks),
+            keepAwake = sp.getBoolean("keepAwake", d.keepAwake),
+            stopAfter = sp.getInt("stopAfter", d.stopAfter),
+            dedupHours = sp.getInt("dedupHours", d.dedupHours),
         )
         if (ancien) update { it }
     }
@@ -172,6 +192,16 @@ object Cfg {
             .putString("igPackage", c.igPackage)
             .putString("browser", c.browser)
             .putString("siteUrl", c.siteUrl)
+            .putInt("liteMode", c.liteMode)
+            .putInt("clickMode", c.clickMode)
+            .putInt("reverifyMax", c.reverifyMax)
+            .putInt("reverifyDelay", c.reverifyDelay)
+            .putInt("limitExtra", c.limitExtra)
+            .putInt("unknownReload", c.unknownReload)
+            .putBoolean("proofTasks", c.proofTasks)
+            .putBoolean("keepAwake", c.keepAwake)
+            .putInt("stopAfter", c.stopAfter)
+            .putInt("dedupHours", c.dedupHours)
             .putInt("cfgv", 2)
             .apply()
     }
@@ -179,7 +209,7 @@ object Cfg {
 
 /** Mémoire anti-doublon : on ne refait pas la même cible pendant 6 h. */
 object Mem {
-    private const val DUREE = 6 * 3600 * 1000L
+    private val DUREE: Long get() = Cfg.state.value.dedupHours.coerceIn(1, 72) * 3600 * 1000L
     private lateinit var sp: SharedPreferences
     private var map = HashMap<String, Long>()
 

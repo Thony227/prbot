@@ -25,6 +25,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -92,19 +93,19 @@ import java.util.Locale
 
 /** Palette « kaléidoscope » : noir profond, rouge sang, cendre. Les noms de couleurs sont conservés. */
 object C {
-    val bg = Color(0xFF070405)
-    val surface = Color(0xFF0E0A0B)
-    val surface2 = Color(0xFF160E10)
-    val line = Color(0xFF3A1A1F)
-    val green = Color(0xFFFF2D3F)    // accent principal (rouge vif)
-    val cyan = Color(0xFFFF8A65)     // accent secondaire (braise)
-    val magenta = Color(0xFFD6336C)
-    val amber = Color(0xFFFFB800)
-    val red = Color(0xFFFF5A5A)
-    val ok = Color(0xFF2ECC71)       // réussite
-    val blue = Color(0xFF4DA3FF)     // lecture
-    val text = Color(0xFFF4E8E8)
-    val dim = Color(0xFF9C8587)
+    val bg = Color(0xFF050203)
+    val surface = Color(0xFF0D0709)
+    val surface2 = Color(0xFF160B0E)
+    val line = Color(0xFF3B1218)
+    val green = Color(0xFFE5192D)    // accent principal : rouge cramoisi
+    val cyan = Color(0xFFFF6B4A)     // accent secondaire : braise
+    val magenta = Color(0xFFB3123F)
+    val amber = Color(0xFFFFB020)
+    val red = Color(0xFFFF4D4D)
+    val ok = Color(0xFF38D27A)       // réussite
+    val blue = Color(0xFF5AA9FF)     // lecture
+    val text = Color(0xFFF6EAEA)
+    val dim = Color(0xFFA38A8D)
 }
 
 private val Mono = FontFamily.Monospace
@@ -147,16 +148,27 @@ fun androidx.compose.ui.graphics.drawscope.DrawScope.rosette(c: Offset, r: Float
     }
 }
 
+/** Un nuage stylisé (décor original) : bosses arrondies sur une base plate. */
+fun androidx.compose.ui.graphics.drawscope.DrawScope.nuage(x: Float, y: Float, w: Float, color: Color) {
+    val h = w * 0.42f
+    drawRoundRect(color, Offset(x, y + h * 0.45f), Size(w, h * 0.55f), androidx.compose.ui.geometry.CornerRadius(h * 0.3f))
+    drawCircle(color, h * 0.42f, Offset(x + w * 0.22f, y + h * 0.55f))
+    drawCircle(color, h * 0.58f, Offset(x + w * 0.46f, y + h * 0.38f))
+    drawCircle(color, h * 0.40f, Offset(x + w * 0.72f, y + h * 0.55f))
+}
+
 @Composable
 fun RosetteBg() {
     Canvas(Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        drawRect(Brush.verticalGradient(listOf(C.bg, Color(0xFF140609), C.bg)))
-        val col = Color(0xFFFF2D3F).copy(alpha = 0.07f)
-        rosette(Offset(w * 0.02f, h * 0.30f), w * 0.30f, col, 2.dp.toPx())
-        rosette(Offset(w * 1.0f, h * 0.60f), w * 0.38f, col, 2.dp.toPx())
-        rosette(Offset(w * 0.10f, h * 0.95f), w * 0.30f, col, 2.dp.toPx())
+        drawRect(Brush.verticalGradient(listOf(C.bg, Color(0xFF12050A), C.bg)))
+        val c1 = Color(0xFFB3101F).copy(alpha = 0.10f)
+        val c2 = Color(0xFFE5192D).copy(alpha = 0.06f)
+        nuage(-w * 0.10f, h * 0.10f, w * 0.62f, c1)
+        nuage(w * 0.55f, h * 0.34f, w * 0.60f, c2)
+        nuage(-w * 0.15f, h * 0.62f, w * 0.70f, c2)
+        nuage(w * 0.45f, h * 0.84f, w * 0.65f, c1)
     }
 }
 
@@ -370,7 +382,7 @@ fun Metric(label: String, value: String, color: Color, modifier: Modifier = Modi
     ) {
         Text(label, color = C.dim, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, maxLines = 1)
         Spacer(Modifier.height(3.dp))
-        Text(shown, color = color, fontSize = 24.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(shown, color = color, fontSize = 22.sp, fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -444,7 +456,7 @@ fun HomeScreen(onMenu: () -> Unit = {}) {
             Emblem(46.dp, spin = running && !paused)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("Kaléidoscope", fontSize = 24.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = C.text)
+                Text("Kaléidoscope", fontSize = 24.sp, fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, color = C.text)
                 Text("Gestionnaire de bot PR.SOCIAL", fontSize = 12.sp, color = C.dim)
             }
             Box(
@@ -455,7 +467,7 @@ fun HomeScreen(onMenu: () -> Unit = {}) {
         }
 
         Spacer(Modifier.height(22.dp))
-        Text("Tableau de bord", fontSize = 32.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = C.text)
+        Text("Tableau de bord", fontSize = 32.sp, fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, color = C.text)
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
             val dot by animateColorAsState(
                 when { !serviceOn -> C.red; running && paused -> C.amber; running -> C.ok; else -> C.dim }, tween(300), label = "dot",
@@ -525,54 +537,36 @@ fun HomeScreen(onMenu: () -> Unit = {}) {
             }
         }
 
-        // Jauges
+        // Tuiles horizontales : processeur, mémoire, données, argent gagné
         Spacer(Modifier.height(18.dp))
         val m = mon
-        InfoCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Gauge(m?.cpuApp ?: 0, 104.dp)
-                Spacer(Modifier.width(20.dp))
-                Column {
-                    Text("Processeur", fontSize = 20.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
-                    Text("Charge de Kaléidoscope", fontSize = 13.sp, color = C.dim, modifier = Modifier.padding(top = 4.dp))
-                    Text(if (running && !paused) "Bot actif" else "Bot au repos", fontSize = 13.sp, color = if (running && !paused) C.ok else C.dim)
-                }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        InfoCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Gauge(m?.memPct ?: 0, 104.dp)
-                Spacer(Modifier.width(20.dp))
-                Column {
-                    Text("Mémoire", fontSize = 20.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
-                    Text(
-                        if (m != null) "%.1f Go / %.1f Go".format(m.memUsedMb / 1024.0, m.memTotalMb / 1024.0) else "…",
-                        fontSize = 13.sp, color = C.dim, modifier = Modifier.padding(top = 4.dp),
-                    )
-                    Text("Kaléidoscope : ${m?.appMemMb ?: 0} Mo", fontSize = 13.sp, color = C.dim)
-                }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        InfoCard {
-            Text("Internet", fontSize = 20.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
-            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(C.green))
-                Text("  Réception ", fontSize = 12.sp, color = C.dim)
-                Text(fmtRate(m?.rxBps ?: 0), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(14.dp))
-                Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(Color(0xFFFFC9CF)))
-                Text("  Envoi ", fontSize = 12.sp, color = C.dim)
-                Text(fmtRate(m?.txBps ?: 0), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-            NetChart(rxHist, txHist, Modifier.fillMaxWidth().height(90.dp).padding(vertical = 8.dp))
-            Text(
-                "Depuis l'ouverture : ${fmtBytes(m?.rxSession ?: 0)} reçus, ${fmtBytes(m?.txSession ?: 0)} envoyés",
-                fontSize = 11.sp, color = C.dim,
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatTile("CPU", "${m?.cpuApp ?: 0}%", if (running && !paused) "actif" else "repos", (m?.cpuApp ?: 0) / 100f, C.green, Modifier.weight(1f))
+            StatTile(
+                "RAM", "${m?.memPct ?: 0}%",
+                if (m != null) "%.1f/%.1f Go".format(m.memUsedMb / 1024.0, m.memTotalMb / 1024.0) else "…",
+                (m?.memPct ?: 0) / 100f, C.cyan, Modifier.weight(1f),
             )
+            StatTile(
+                "DATA", fmtBytes((m?.rxSession ?: 0) + (m?.txSession ?: 0)),
+                fmtRate((m?.rxBps ?: 0) + (m?.txBps ?: 0)), -1f, C.blue, Modifier.weight(1f),
+            )
+            StatTile("GAINS", "$" + "%.4f".format(stats.earned), "${stats.ok} validées", -1f, C.ok, Modifier.weight(1f))
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(10.dp))
+        InfoCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Internet", fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(C.green))
+                Text("  réception ", fontSize = 11.sp, color = C.dim)
+                Text(fmtRate(m?.rxBps ?: 0), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(Color(0xFFFFC9CF)))
+                Text("  envoi ", fontSize = 11.sp, color = C.dim)
+                Text(fmtRate(m?.txBps ?: 0), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            NetChart(rxHist, txHist, Modifier.fillMaxWidth().height(64.dp).padding(top = 6.dp))
+        }
 
         if (!serviceOn) {
             Spacer(Modifier.height(16.dp))
@@ -580,21 +574,18 @@ fun HomeScreen(onMenu: () -> Unit = {}) {
         }
 
         Spacer(Modifier.height(14.dp))
-        Text("Activité", fontSize = 20.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Metric("DETECTEES", stats.detected.toString(), C.blue, Modifier.weight(1f))
-            Metric("COMMENCEES", stats.started.toString(), C.amber, Modifier.weight(1f))
-            Metric("VALIDEES", stats.ok.toString(), C.ok, Modifier.weight(1f))
+        Text("Activité", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val w = Modifier.width(104.dp)
+            Metric("DÉTECTÉES", stats.detected.toString(), C.blue, w)
+            Metric("COMMENCÉES", stats.started.toString(), C.amber, w)
+            Metric("VALIDÉES", stats.ok.toString(), C.ok, w)
+            Metric("ÉCHECS", stats.fail.toString(), C.red, w)
+            Metric("À VÉRIFIER", stats.review.toString(), C.cyan, w)
+            Metric("SAUTÉES", stats.skipped.toString(), C.dim, w)
+            Metric("DURÉE", if (stats.startedAt > 0 && running) fmtDur(tick - stats.startedAt) else "--:--", C.dim, w)
         }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Metric("ECHECS", stats.fail.toString(), C.red, Modifier.weight(1f))
-            Metric("A VERIFIER", stats.review.toString(), C.cyan, Modifier.weight(1f))
-            Metric("UPTIME", if (stats.startedAt > 0 && running) fmtDur(tick - stats.startedAt) else "--:--", C.dim, Modifier.weight(1f))
-        }
-        Text("validee = confirmee par PR.SOCIAL ; sautees : ${stats.skipped}", color = C.dim, fontSize = 10.sp, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), textAlign = TextAlign.Center)
-        Spacer(Modifier.height(8.dp))
-        Text("gains estimes cette session : $" + "%.4f".format(stats.earned), color = C.green, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+        Text("validée = acceptée par PR.SOCIAL (comptée dès Vérifier, avant Tâche suivante)", color = C.dim, fontSize = 10.sp, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), textAlign = TextAlign.Center)
         Spacer(Modifier.height(10.dp))
 
         TermBox("rate-limit / heure", C.cyan) {
@@ -649,6 +640,29 @@ fun HomeScreen(onMenu: () -> Unit = {}) {
 }
 
 @Composable
+fun StatTile(label: String, value: String, sub: String, frac: Float, color: Color, modifier: Modifier = Modifier) {
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp))
+            .background(Brush.verticalGradient(listOf(C.surface2, C.surface)))
+            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(16.dp)).padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(label, color = C.dim, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, maxLines = 1)
+        Spacer(Modifier.height(4.dp))
+        Text(value, color = color, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Spacer(Modifier.height(5.dp))
+        if (frac >= 0f) {
+            val p by animateFloatAsState(frac.coerceIn(0f, 1f), tween(600), label = "tile")
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(pill).background(color.copy(alpha = 0.18f))) {
+                Box(Modifier.fillMaxWidth(p).height(4.dp).clip(pill).background(color))
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+        Text(sub, color = C.dim, fontSize = 9.sp, maxLines = 1, softWrap = false)
+    }
+}
+
+@Composable
 fun InfoCard(content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
@@ -669,7 +683,7 @@ fun Gauge(pct: Int, dia: androidx.compose.ui.unit.Dp = 104.dp, color: Color = C.
             drawArc(color.copy(alpha = 0.16f), -90f, 360f, false, tl, sz, style = Stroke(sw))
             drawArc(color, -90f, 360f * p, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
         }
-        Text("$pct%", fontSize = 24.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold)
+        Text("$pct%", fontSize = 24.sp, fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -873,12 +887,12 @@ fun SettingsScreen() {
     val cfg by Cfg.state.collectAsState()
     val running by Bot.running.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
-        Text("> config", fontSize = 20.sp, fontWeight = FontWeight.Black, color = C.green)
+        Text("Réglages", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = C.text)
         Spacer(Modifier.height(12.dp))
 
         TermBox("vitesse", C.cyan) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("SAFE" to 62, "NORMAL" to 100, "TURBO" to 182).forEach { (label, pct) ->
+                listOf("SAFE" to 62, "NORMAL" to 100, "TURBO" to 182, "MAX" to 300, "ULTRA" to 450).forEach { (label, pct) ->
                     val sel = cfg.speedPct == pct
                     Box(
                         Modifier.weight(1f).clip(sharp)
@@ -891,11 +905,33 @@ fun SettingsScreen() {
                 }
             }
             Spacer(Modifier.height(6.dp))
-            SliderRow("vitesse globale (%)", cfg.speedPct, 40, 300) { v -> Cfg.update { it.copy(speedPct = v) } }
+            SliderRow("vitesse globale (%)", cfg.speedPct, 40, 600) { v -> Cfg.update { it.copy(speedPct = v) } }
             Text(
-                "toutes les pauses sont multipliees par x${"%.2f".format(cfg.speed)}  (plus de % = plus rapide, plus de risque de blocage)",
+                "toutes les attentes du robot (clics, chargements, vérifications) sont multipliées par x${"%.2f".format(cfg.speed)}. Plus de % = plus rapide, mais plus de risque d'erreur si le téléphone est lent.",
                 color = C.dim, fontSize = 11.sp,
             )
+        }
+
+        TermBox("performance (téléphone lent)", C.cyan) {
+            Text("Lecture de l'écran", color = C.text, fontSize = 12.sp)
+            ChoiceRow(listOf("Auto", "Toujours léger", "Jamais"), cfg.liteMode) { v -> Cfg.update { it.copy(liteMode = v) } }
+            Text("Le mode léger lit moins d'éléments de l'écran : beaucoup plus rapide sur un A21s ou un téléphone d'entrée de gamme.", color = C.dim, fontSize = 11.sp, lineHeight = 15.sp)
+            Spacer(Modifier.height(8.dp))
+            Text("Méthode de clic", color = C.text, fontSize = 12.sp)
+            ChoiceRow(listOf("Auto", "Appui tactile", "Clic accessibilité"), cfg.clickMode) { v -> Cfg.update { it.copy(clickMode = v) } }
+            Text("Auto convient à presque tous. Si ton téléphone ignore les appuis, choisis « Clic accessibilité ».", color = C.dim, fontSize = 11.sp, lineHeight = 15.sp)
+        }
+
+        TermBox("vérification", C.green) {
+            SliderRow("essais de Revérifier (« un peu trop vite »)", cfg.reverifyMax, 3, 60) { v -> Cfg.update { it.copy(reverifyMax = v) } }
+            SecRow("délai avant Revérifier", cfg.reverifyDelay, 0, 50) { v -> Cfg.update { it.copy(reverifyDelay = v) } }
+            SliderRow("marge après une limite horaire (s)", cfg.limitExtra, 0, 180) { v -> Cfg.update { it.copy(limitExtra = v) } }
+            SliderRow("écran inconnu : actualiser après (s)", cfg.unknownReload, 5, 90) { v -> Cfg.update { it.copy(unknownReload = v) } }
+        }
+
+        TermBox("objectifs", C.amber) {
+            SliderRow("arrêter après N tâches validées (0 = jamais)", cfg.stopAfter, 0, 500) { v -> Cfg.update { it.copy(stopAfter = v) } }
+            SliderRow("ne pas refaire la même cible pendant (heures)", cfg.dedupHours, 1, 72) { v -> Cfg.update { it.copy(dedupHours = v) } }
         }
 
         TermBox("attentes (secondes)", C.green) {
@@ -946,6 +982,12 @@ fun SettingsScreen() {
         TermBox("comportement", C.magenta) {
             SwitchRow("mode test (dry-run)", "lit les taches et affiche ce qui serait fait, sans rien toucher sur Instagram.", cfg.testMode) { v ->
                 Cfg.update { it.copy(testMode = v) }
+            }
+            SwitchRow("tâches avec capture d'écran", "faire aussi les tâches qui demandent une preuve (Android 11+).", cfg.proofTasks) { v ->
+                Cfg.update { it.copy(proofTasks = v) }
+            }
+            SwitchRow("garder l'écran allumé", "l'écran ne s'éteint pas pendant que le bot travaille.", cfg.keepAwake) { v ->
+                Cfg.update { it.copy(keepAwake = v) }
             }
             SwitchRow("pastille flottante", "indicateur par-dessus les autres applis (pause/arret) + ecran garde allume.", cfg.overlay) { v ->
                 Cfg.update { it.copy(overlay = v) }
@@ -1021,6 +1063,22 @@ fun neonSwitch() = SwitchDefaults.colors(
 )
 
 @Composable
+fun ChoiceRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.forEachIndexed { i, label ->
+            val sel = i == selected
+            Box(
+                Modifier.weight(1f).clip(pill)
+                    .background(if (sel) C.green else Color.Transparent)
+                    .border(1.dp, if (sel) C.green else C.line, pill)
+                    .clickable { onSelect(i) }.padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(label, color = if (sel) Color.White else C.dim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+        }
+    }
+}
+
+@Composable
 fun SliderRow(label: String, value: Int, min: Int, max: Int, onChange: (Int) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Row(Modifier.fillMaxWidth()) {
@@ -1073,7 +1131,7 @@ fun ToolsScreen(onBack: () -> Unit = {}) {
     var dumpInfo by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Outils", fontSize = 26.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = C.text, modifier = Modifier.weight(1f))
+            Text("Outils", fontSize = 26.sp, fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, color = C.text, modifier = Modifier.weight(1f))
             TermButton("Retour", C.dim, onClick = onBack)
         }
         Spacer(Modifier.height(10.dp))

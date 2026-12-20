@@ -83,7 +83,9 @@ class BotService : AccessibilityService() {
             Reader.snapshot(root, Bot.lite.value).also {
                 val d = System.currentTimeMillis() - t0
                 snapMs = if (snapMs == 0L) d else (snapMs * 7 + d * 3) / 10
-                if (snapMs > 450 && !Bot.lite.value) {
+                val lm = Cfg.state.value.liteMode
+                if (lm == 1 && !Bot.lite.value) Bot.lite.value = true
+                if (lm == 0 && snapMs > 250 && !Bot.lite.value) {
                     Bot.lite.value = true
                     Bot.log("Téléphone lent détecté (lecture ${snapMs} ms) : mode léger activé.", 2)
                 }
@@ -511,7 +513,7 @@ object Overlay {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                    (if (Cfg.state.value.keepAwake) WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else 0) or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT,
             ).apply {
