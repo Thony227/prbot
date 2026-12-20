@@ -990,8 +990,9 @@ private class Runner(private val svc: BotService) {
                 continue
             }
             if (loaded == null) {
-                visionLimitSeconds()?.let {
-                    attendreFinLimite(it)
+                val vl = visionLimitSeconds()
+                if (vl != null) {
+                    attendreFinLimite(vl)
                     continue
                 }
                 Bot.log("Page pas chargée après ${cfg.pageLoadWait / 10} s : rechargement dans le même onglet.", 2)
