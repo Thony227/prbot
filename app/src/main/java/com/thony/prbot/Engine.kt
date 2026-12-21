@@ -107,6 +107,7 @@ private val RX_SUIVANTE = rx("t[âa]che suivante|next task|siguiente tarea|pr[ó
 private val RX_CONTINUER = rx("^\\s*(continuer|reprendre|continue|resume|continuar|reanudar|retomar)\\b.{0,25}$")
 private val RX_CONTINUER_LARGE = rx("\\b(continuer|continue|reprendre|continuar|reanudar|retomar)\\b")
 private val RX_PLACES_PRIX = rx("(places?|plazas?|slots?|vagas?|lugares)\\s*:|\\$\\s*\\d|\\d\\s*(places?|plazas?|slots?|vagas?)\\b")
+private val RX_PAYANT = rx("essai gratuit|contenu exclusif|abonnement [àa] |free trial|exclusive content|subscribe to |google play|code d.erreur|une erreur s.est produite|something went wrong|avantages")
 private val RX_DANGER = rx("annuler|signaler|ne fonctionne pas|cancel|report|doesn.t work|no funciona|cancelar")
 private val RX_PAGE_LIMITE = rx("limite horaire atteinte|pause pour prot[ée]ger vos comptes|hourly limit (reached|hit)|l[ií]mite (horaria|por hora) alcanzad")
 
@@ -852,7 +853,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k14", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k15", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -1080,6 +1081,7 @@ private class Runner(private val svc: BotService) {
     private var dejaPrisN = 0
 
     private suspend fun handleDejaPris() {
+        compterPrise()
         if (++dejaPrisN > 3) {
             Bot.log("Le message « déjà prise » persiste : je ferme la fiche et continue.", 2)
             dejaPrisN = 0
@@ -1130,6 +1132,7 @@ private class Runner(private val svc: BotService) {
     private fun compterValidee(actions: List<Act>, panel: Panel) {
         for (a in actions) if (!a.href.startsWith("tap:")) Mem.memoriser(a.href)
         echecsEnCours = 0
+        prisesDeSuite = 0
         stat { s ->
             val t = panel.type ?: "autre"
             val gain = Regex("r[ée]compense\\s*\\$?\\s*([0-9]+[.,][0-9]+)", RegexOption.IGNORE_CASE)
@@ -1284,6 +1287,7 @@ private class Runner(private val svc: BotService) {
             applyLimit(panel, panel.type)
             return abandon()
         }
+        prisesDeSuite = 0
         Bot.log("Consigne : " + Tasks.decrire(panel), 0)
 
         val done = HashSet<Pair<String, String>>()
@@ -1704,8 +1708,22 @@ private class Runner(private val svc: BotService) {
         return if (taken) "prise" else "ok"
     }
 
+    private var prisesDeSuite = 0
+
+    /** 3 fiches inutilisables d'affilée (places prises, déjà prise, plus de texte…) : on actualise la liste pour en trouver d'autres. */
+    private suspend fun compterPrise() {
+        if (++prisesDeSuite >= 3) {
+            prisesDeSuite = 0
+            Bot.log("3 tâches indisponibles d'affilée : j'actualise la page pour trouver d'autres tâches.", 1)
+            if (!clickSuivante()) closePanel()
+            reloadSameTab()
+            nap(1500L)
+        }
+    }
+
     private suspend fun skipTaken(id: String?) {
         id?.let { ignorees.add(it) }
+        compterPrise()
         if (!clickSuivante()) closePanel()
     }
 
@@ -1991,6 +2009,7 @@ private class Runner(private val svc: BotService) {
                     val enCours = (pg.find(RX_CONTINUER) != null || pg.find(RX_VERIFIER) != null) && pg.find(RX_COMMENCER) == null
                     if (!enCours && pi.panel.type !in cfg.types) {
                         Bot.log("Type « ${pi.panel.type} » décoché dans les réglages : je passe (Tâche suivante).", 0)
+                        compterPrise()
                         if (pg.find(RX_SUIVANTE) != null) clickSuivante() else closePanel()
                     } else {
                         Bot.log("Panneau lu : " + Tasks.decrire(pi.panel), 0)
@@ -2278,19 +2297,37 @@ private class Runner(private val svc: BotService) {
         return res
     }
 
+    private fun ecranPayant(ns: List<N>): Boolean =
+        RX_PAYANT.containsMatchIn(Txt.norm(ns.joinToString(" ") { it.label }))
+
     private suspend fun actFollow(ns0: List<N>): String {
         var ns = ns0
         var clics = 0
         var tClic = 0L
         var scrollFait = false
+        val ecarts = ArrayList<Pair<Int, Int>>()
         val start = now()
         val end = now() + cfg.actionMax * 100L
         while (now() < end) {
-            val (etat, node) = det.follow(ns)
+            val (etat, node0) = det.follow(ns)
+            var node: N? = node0
+            val n0 = node0
+            if (etat == "suivre" && n0 != null && ecarts.any { Math.abs(it.first - n0.cx) < 70 && Math.abs(it.second - n0.cy) < 70 }) {
+                // Ce bouton ouvre l'abonnement payant : on cherche un vrai bouton Suivre ailleurs, sinon on abandonne.
+                val autre = ns.firstOrNull { x ->
+                    x.buttonLike && x.label in Tasks.TEXTES_SUIVRE && ecarts.none { Math.abs(it.first - x.cx) < 70 && Math.abs(it.second - x.cy) < 70 }
+                }
+                if (autre == null) {
+                    Bot.log("Seul un bouton d'abonnement payant est visible : je n'y touche pas, tâche abandonnée.", 2)
+                    return "echec"
+                }
+                node = autre
+            }
             var e = etat
             if (e == null && clics > 0 && det.messageButton(ns)) e = "suivi"
             if (e == "suivi") return if (clics > 0) "ok" else "deja"
-            if (e == "suivre" && node != null && clics < 3) {
+            val cible = node
+            if (e == "suivre" && cible != null && clics < 3) {
                 if (clics > 0 && now() - tClic < 600) {
                     nap(150L)
                     ns = igNodes() ?: ns
@@ -2298,10 +2335,23 @@ private class Runner(private val svc: BotService) {
                 }
                 clics++
                 Bot.log("Appui sur 'Suivre' ($clics/3)…", 0)
-                click(node)
+                click(cible)
                 tClic = now()
                 nap(500L)
                 ns = igNodes() ?: ns
+                if (ecranPayant(ns)) {
+                    Bot.log("Page d'abonnement payant / erreur Google Play : j'esquive (OK puis retour).", 2)
+                    ecarts.add(cible.cx to cible.cy)
+                    for (k in 0 until 4) {
+                        ns.firstOrNull { it.buttonLike && it.label == "ok" }?.let { click(it) }
+                        nap(300L)
+                        svc.back()
+                        nap(600L)
+                        ns = igNodes() ?: ns
+                        if (!ecranPayant(ns)) break
+                    }
+                    clics--
+                }
                 continue
             }
             val ecoule = now() - (if (tClic > 0) tClic else start)
