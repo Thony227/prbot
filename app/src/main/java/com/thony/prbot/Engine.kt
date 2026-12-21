@@ -853,7 +853,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k17", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k18", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -1115,8 +1115,8 @@ private class Runner(private val svc: BotService) {
         // Écran « terminal » (erreur, plus de place, plus de texte, succès…) avec « Tâche suivante » : on la touche toujours.
         if (pg.find(RX_SUIVANTE) != null && pg.find(RX_COMMENCER) == null && pg.find(RX_VERIFIER) == null && pg.find(RX_CONTINUER) == null) {
             Bot.log("Écran terminé (erreur ou fin) avec « Tâche suivante » : je la touche.", 0)
+            if (Tasks.placesVides(txt, strict = false) || Tasks.dejaPrise(txt)) compterPrise()
             clickSuivante()
-            if (Tasks.placesVides(txt, strict = false)) compterPrise()
             return Res.REVIEW
         }
         if (RX_ECRAN_ERREUR.containsMatchIn(txt) && pg.find(RX_COMMENCER) == null && pg.find(RX_VERIFIER) == null) {
@@ -1167,7 +1167,7 @@ private class Runner(private val svc: BotService) {
     private fun compterValidee(actions: List<Act>, panel: Panel) {
         for (a in actions) if (!a.href.startsWith("tap:")) Mem.memoriser(a.href)
         echecsEnCours = 0
-        prisesDeSuite = 0
+        prisesDeSuite = 0; revenues.clear()
         stat { s ->
             val t = panel.type ?: "autre"
             val gain = Regex("r[ée]compense\\s*\\$?\\s*([0-9]+[.,][0-9]+)", RegexOption.IGNORE_CASE)
@@ -1744,12 +1744,23 @@ private class Runner(private val svc: BotService) {
     }
 
     private var prisesDeSuite = 0
+    private val revenues = HashMap<String, Int>()
 
-    /** Fiche inutilisable (places prises, déjà prise, plus de texte…) : après N d'affilée, on ferme la fiche et on actualise en tirant vers le bas. */
+    /**
+     * Fiche inutilisable (places prises, déjà prise, plus de texte…). On NE actualise PAS à chaque fois :
+     * seulement si la même tâche revient N fois malgré « Tâche suivante » (bug de liste).
+     * Liste vide → géré ailleurs (refreshUntilTask).
+     */
     private suspend fun compterPrise() {
-        if (++prisesDeSuite >= cfg.takenRefresh.coerceAtLeast(1)) {
-            prisesDeSuite = 0
-            Bot.log("Tâche indisponible : je ferme la fiche et j'actualise (tirer vers le bas).", 1)
+        val sig = page()?.panelInfo()?.panel?.texte?.let { Txt.norm(it).take(140) } ?: lastSig
+        if (sig != null) lastSig = sig
+        val cle = sig ?: return
+        val n = (revenues[cle] ?: 0) + 1
+        revenues[cle] = n
+        if (revenues.size > 40) revenues.clear()
+        if (n >= cfg.takenRefresh.coerceAtLeast(2)) {
+            revenues.clear()
+            Bot.log("La même tâche est revenue $n fois : je ferme la fiche et j'actualise (tirer vers le bas).", 1)
             repeat(2) { if (page()?.panelInfo() != null) closePanel() }
             if (ensureBrowser()) {
                 refreshPage()
@@ -1757,6 +1768,8 @@ private class Runner(private val svc: BotService) {
             }
         }
     }
+
+    private var lastSig: String? = null
 
     private suspend fun skipTaken(id: String?) {
         id?.let { ignorees.add(it) }
