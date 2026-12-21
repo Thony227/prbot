@@ -195,6 +195,8 @@ private class Runner(private val svc: BotService) {
     // ----------------------------------------------------------------- utilitaires
 
     /** Page web (Chrome) : vrai appui tactile, car le clic d'accessibilité est ignoré. Instagram : clic d'accessibilité. */
+    private var jitterFirst = false
+
     private suspend fun click(n0: N): Boolean {
         if (n0.pkg == ig) return svc.click(n0)
         var n = n0
@@ -232,7 +234,7 @@ private class Runner(private val svc: BotService) {
                 if (changed(n, avant)) return true
             }
         }
-        val ok = svc.tap(n.cx, n.cy)
+        val ok = if (jitterFirst) svc.tap(n.cx, n.cy, 110, bouge = true) else svc.tap(n.cx, n.cy)
         if (avant == null) return ok
         if (!ok) {
             Bot.log("Appui tactile refusé par le téléphone (geste annulé) à (${n.cx},${n.cy}).", 2)
@@ -240,8 +242,7 @@ private class Runner(private val svc: BotService) {
             if (changed(n, avant)) return true
         } else {
             // On laisse à la page le temps de réagir avant d'essayer autre chose (évite un double appui).
-            nap(1100L)
-            if (changed(n, avant)) return true
+            if (waitChanged(n, avant, if (Bot.lite.value) 2600L else 1300L)) return true
         }
         Bot.log("Appui sans effet à (${n.cx},${n.cy}) zone=${n.r.toShortString()} écran=${svc.screenW}x${svc.screenH} : autre méthode.", 2)
         // Les méthodes de secours ne servent que si le bouton est toujours exactement au même endroit.
@@ -257,7 +258,8 @@ private class Runner(private val svc: BotService) {
         svc.tap(n.cx, n.cy, 110, bouge = true)
         nap(650L)
         if (changed(n, avant)) {
-            Bot.log("L'appui avec léger glissement a fonctionné sur ce téléphone.", 1)
+            if (!jitterFirst) Bot.log("L'appui avec léger glissement a fonctionné sur ce téléphone : je l'utilise d'abord désormais.", 1)
+            jitterFirst = true
             return true
         }
         if (!encorePresent(n)) return true
@@ -271,6 +273,16 @@ private class Runner(private val svc: BotService) {
         val s = svc.snap() ?: return true
         if (s.pkg != n.pkg || n.label.isEmpty()) return s.pkg == n.pkg
         return s.nodes.any { it.label == n.label && Math.abs(it.cx - n.cx) <= 6 && Math.abs(it.cy - n.cy) <= 6 }
+    }
+
+    /** Attend que l'écran change (téléphone lent : jusqu'à 2,6 s) au lieu de conclure trop vite « sans effet ». */
+    private suspend fun waitChanged(n: N, avant: Int, maxMs: Long): Boolean {
+        val fin = now() + maxMs
+        while (now() < fin) {
+            nap(250L)
+            if (changed(n, avant)) return true
+        }
+        return false
     }
 
     private fun changed(n: N, avant: Int): Boolean {
@@ -853,7 +865,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k18", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k19", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -1167,7 +1179,7 @@ private class Runner(private val svc: BotService) {
     private fun compterValidee(actions: List<Act>, panel: Panel) {
         for (a in actions) if (!a.href.startsWith("tap:")) Mem.memoriser(a.href)
         echecsEnCours = 0
-        prisesDeSuite = 0; revenues.clear()
+        prisesDeSuite = 0
         stat { s ->
             val t = panel.type ?: "autre"
             val gain = Regex("r[ée]compense\\s*\\$?\\s*([0-9]+[.,][0-9]+)", RegexOption.IGNORE_CASE)
@@ -1744,32 +1756,28 @@ private class Runner(private val svc: BotService) {
     }
 
     private var prisesDeSuite = 0
-    private val revenues = HashMap<String, Int>()
+    private var dernierRefresh = 0L
+    private var nbRefresh = 0
 
     /**
-     * Fiche inutilisable (places prises, déjà prise, plus de texte…). On NE actualise PAS à chaque fois :
-     * seulement si la même tâche revient N fois malgré « Tâche suivante » (bug de liste).
-     * Liste vide → géré ailleurs (refreshUntilTask).
+     * Tâche indisponible (places prises, déjà prise, plus de texte…) : on passe à la suivante sans rien casser.
+     * Quand N tâches indisponibles s'enchaînent sans qu'une seule soit faisable (la liste est périmée),
+     * on ferme la fiche et on actualise (tirer vers le bas, ou rechargement 1 fois sur 2), au plus toutes les 20 s.
      */
     private suspend fun compterPrise() {
-        val sig = page()?.panelInfo()?.panel?.texte?.let { Txt.norm(it).take(140) } ?: lastSig
-        if (sig != null) lastSig = sig
-        val cle = sig ?: return
-        val n = (revenues[cle] ?: 0) + 1
-        revenues[cle] = n
-        if (revenues.size > 40) revenues.clear()
-        if (n >= cfg.takenRefresh.coerceAtLeast(2)) {
-            revenues.clear()
-            Bot.log("La même tâche est revenue $n fois : je ferme la fiche et j'actualise (tirer vers le bas).", 1)
-            repeat(2) { if (page()?.panelInfo() != null) closePanel() }
-            if (ensureBrowser()) {
-                refreshPage()
-                nap(1800L)
-            }
+        prisesDeSuite++
+        if (prisesDeSuite < cfg.takenRefresh.coerceAtLeast(2) || now() - dernierRefresh < 20_000L) return
+        prisesDeSuite = 0
+        dernierRefresh = now()
+        nbRefresh++
+        Bot.log("$nbRefresh : ${cfg.takenRefresh} tâches indisponibles d'affilée : j'actualise la liste.", 1)
+        repeat(2) { if (page()?.panelInfo() != null) closePanel() }
+        if (ensureBrowser()) {
+            if (nbRefresh % 2 == 0) reloadSameTab() else refreshPage()
+            nap(2200L)
+            waitSnap((cfg.pageLoadWait + 30) * 100L, 250) { Page(it).webCount() >= 4 }
         }
     }
-
-    private var lastSig: String? = null
 
     private suspend fun skipTaken(id: String?) {
         id?.let { ignorees.add(it) }
