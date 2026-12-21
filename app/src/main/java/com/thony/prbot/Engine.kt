@@ -107,6 +107,7 @@ private val RX_SUIVANTE = rx("t[âa]che suivante|next task|siguiente tarea|pr[ó
 private val RX_CONTINUER = rx("^\\s*(continuer|reprendre|continue|resume|continuar|reanudar|retomar)\\b.{0,25}$")
 private val RX_CONTINUER_LARGE = rx("\\b(continuer|continue|reprendre|continuar|reanudar|retomar)\\b")
 private val RX_PLACES_PRIX = rx("(places?|plazas?|slots?|vagas?|lugares)\\s*:|\\$\\s*\\d|\\d\\s*(places?|plazas?|slots?|vagas?)\\b")
+private val RX_DANGER = rx("annuler|signaler|ne fonctionne pas|cancel|report|doesn.t work|no funciona|cancelar")
 private val RX_PAGE_LIMITE = rx("limite horaire atteinte|pause pour prot[ée]ger vos comptes|hourly limit (reached|hit)|l[ií]mite (horaria|por hora) alcanzad")
 
 /** Durée (secondes) lue dans un texte : « 45 min », « 1 h 20 », « 2 min 30 s », « 12:30 ». Null si aucune. */
@@ -193,8 +194,33 @@ private class Runner(private val svc: BotService) {
     // ----------------------------------------------------------------- utilitaires
 
     /** Page web (Chrome) : vrai appui tactile, car le clic d'accessibilité est ignoré. Instagram : clic d'accessibilité. */
-    private suspend fun click(n: N): Boolean {
-        if (n.pkg == ig) return svc.click(n)
+    private suspend fun click(n0: N): Boolean {
+        if (n0.pkg == ig) return svc.click(n0)
+        var n = n0
+        val s0 = svc.snap()
+        // Garde-fou : jamais « Annuler la tâche », « Le lien ne fonctionne pas », « Signaler »… ni par erreur de position.
+        if (RX_DANGER.containsMatchIn(n.label) && n.label.length <= 40) {
+            Bot.log("Bouton dangereux ignoré : « ${n.label.take(30)} ».", 2)
+            return false
+        }
+        // Vitesse élevée : la fiche s'anime, les boutons bougent. On relit la position juste avant d'appuyer.
+        if (s0 != null && cfg.speedPct >= 150 && n.label.isNotEmpty()) {
+            delay(110)
+            val s1 = svc.snap()
+            val m = s1?.nodes?.filter { it.enabled && it.label == n.label && it.pkg == n.pkg }?.maxByOrNull { it.cy }
+            if (m != null && (Math.abs(m.cx - n.cx) > 3 || Math.abs(m.cy - n.cy) > 3)) n = m
+        }
+        val nowSnap = svc.snap()
+        if (nowSnap != null && nowSnap.pkg == n.pkg) {
+            val piege = nowSnap.nodes.firstOrNull {
+                it.label.length in 3..40 && it.label != n.label && RX_DANGER.containsMatchIn(it.label) && it.r.contains(n.cx, n.cy)
+            }
+            if (piege != null) {
+                Bot.log("Appui évité : « ${piege.label.take(30)} » est sous le doigt, j'attends que l'écran se stabilise.", 2)
+                delay(400)
+                return false
+            }
+        }
         // Page web : vrai appui tactile ; si l'écran ne change pas, on essaie d'autres méthodes l'une après l'autre
         // (certains téléphones / versions d'Android ignorent l'une ou l'autre) et on le note dans le journal.
         val avant = svc.snap()?.allText()?.hashCode()
@@ -217,6 +243,8 @@ private class Runner(private val svc: BotService) {
             if (changed(n, avant)) return true
         }
         Bot.log("Appui sans effet à (${n.cx},${n.cy}) zone=${n.r.toShortString()} écran=${svc.screenW}x${svc.screenH} : autre méthode.", 2)
+        // Les méthodes de secours ne servent que si le bouton est toujours exactement au même endroit.
+        if (!encorePresent(n)) return true
         if (svc.clickDeep(n)) {
             nap(650L)
             if (changed(n, avant)) {
@@ -224,15 +252,24 @@ private class Runner(private val svc: BotService) {
                 return true
             }
         }
+        if (!encorePresent(n)) return true
         svc.tap(n.cx, n.cy, 110, bouge = true)
         nap(650L)
         if (changed(n, avant)) {
             Bot.log("L'appui avec léger glissement a fonctionné sur ce téléphone.", 1)
             return true
         }
+        if (!encorePresent(n)) return true
         svc.tap(n.cx, n.cy, 700)
         nap(500L)
         return true
+    }
+
+    /** Vrai si le même bouton (même texte) est encore à la même place : sinon l'écran a bougé, on n'appuie plus. */
+    private fun encorePresent(n: N): Boolean {
+        val s = svc.snap() ?: return true
+        if (s.pkg != n.pkg || n.label.isEmpty()) return s.pkg == n.pkg
+        return s.nodes.any { it.label == n.label && Math.abs(it.cx - n.cx) <= 6 && Math.abs(it.cy - n.cy) <= 6 }
     }
 
     private fun changed(n: N, avant: Int): Boolean {
@@ -313,7 +350,7 @@ private class Runner(private val svc: BotService) {
 
     /** Attente courte mise à l'échelle par le réglage de vitesse (300 % = ~3x plus court). */
     private suspend fun nap(ms: Long) {
-        delay((ms * cfg.speed).toLong().coerceAtLeast(30L).coerceAtMost(ms))
+        delay((ms * cfg.speed).toLong().coerceAtLeast(minOf(ms, 120L)).coerceAtMost(ms))
     }
 
     private suspend fun waitSnap(timeoutMs: Long, stepMs: Long = 120, cond: (Snap) -> Boolean): Snap? {
@@ -815,7 +852,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k13", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k14", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -1126,6 +1163,11 @@ private class Runner(private val svc: BotService) {
             return Res.SKIP
         }
 
+        if (panel.placesVides && !enCours) {
+            Bot.log("Fiche déjà complète (plus de texte / plus de place) : Tâche suivante tout de suite.", 0)
+            skipTaken(mission.id)
+            return Res.SKIP
+        }
         val box = ProofBox(panel.preuve)
         if (box.need && !cfg.proofTasks) {
             Bot.log("Tâche avec capture d'écran : désactivée dans les réglages, sautée.", 0)
@@ -1947,11 +1989,17 @@ private class Runner(private val svc: BotService) {
             } else if (pg.find(RX_COMMENCER) != null || pg.find(RX_VERIFIER) != null || pg.find(RX_CONTINUER) != null) {
                 if (pi.panel.type != null) {
                     val enCours = (pg.find(RX_CONTINUER) != null || pg.find(RX_VERIFIER) != null) && pg.find(RX_COMMENCER) == null
-                    Bot.log("Panneau lu : " + Tasks.decrire(pi.panel), 0)
-                    return Mission(null, null, enCours, pi.panel)
+                    if (!enCours && pi.panel.type !in cfg.types) {
+                        Bot.log("Type « ${pi.panel.type} » décoché dans les réglages : je passe (Tâche suivante).", 0)
+                        if (pg.find(RX_SUIVANTE) != null) clickSuivante() else closePanel()
+                    } else {
+                        Bot.log("Panneau lu : " + Tasks.decrire(pi.panel), 0)
+                        return Mission(null, null, enCours, pi.panel)
+                    }
+                } else {
+                    Bot.log("Tâche écartée : " + Tasks.decrire(pi.panel), 0)
+                    closePanel()
                 }
-                Bot.log("Tâche écartée : " + Tasks.decrire(pi.panel), 0)
-                closePanel()
             } else closePanel()
         }
 

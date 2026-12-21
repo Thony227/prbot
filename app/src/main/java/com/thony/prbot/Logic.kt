@@ -81,6 +81,8 @@ object Tasks {
         "toutes les places sont prises", "toutes les places sont deja prises",
         "toutes les places sont déjà prises", "plus de place", "aucune place",
         "quelqu'un vient de prendre la dernière place", "mission indisponible",
+        "plus aucun texte de commentaire", "commentaires de cette tâche sont déjà pris",
+        "commentaires de cette tache sont deja pris", "no more comment",
         "all the places are taken", "no places left", "todas las plazas", "no quedan plazas", "todas as vagas",
     )
     private val RX_LIMITE = rx(
