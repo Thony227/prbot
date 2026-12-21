@@ -853,7 +853,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k16", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k17", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -1133,6 +1133,34 @@ private class Runner(private val svc: BotService) {
             return Res.REVIEW
         }
         inconnuDepuis = 0L
+        // Arbre d'accessibilité muet (Chrome n'expose rien) : on lit l'écran par capture + reconnaissance de texte.
+        if (txt.length < 60 && now() - dernierVision > 4000L) {
+            dernierVision = now()
+            visionGuard()?.let { return it }
+        }
+        return null
+    }
+
+    private var dernierVision = 0L
+
+    private suspend fun visionGuard(): Res? {
+        if (android.os.Build.VERSION.SDK_INT < 30) return null
+        visionLimitSeconds()?.let { attendreFinLimite(it); return Res.REVIEW }
+        Overlay.hideForShot(true)
+        nap(120L)
+        val bmp = try { svc.screenshot() } finally { Overlay.hideForShot(false) } ?: return null
+        val vu = try { Txt.norm(Ocr.read(bmp).joinToString(" ") { it.text }) } finally { bmp.recycle() }
+        if (vu.isBlank()) return null
+        val suivante = RX_SUIVANTE.containsMatchIn(vu)
+        val actif = RX_COMMENCER.containsMatchIn(vu) || RX_VERIFIER.containsMatchIn(vu) || RX_CONTINUER.containsMatchIn(vu)
+        if (suivante && !actif) {
+            Bot.log("Lecture par image : écran de fin avec « Tâche suivante », je la touche.", 0)
+            if (ocrTap(RX_SUIVANTE, "Tâche suivante")) {
+                if (Tasks.placesVides(vu, strict = false) || Tasks.dejaPrise(vu)) compterPrise()
+                nap(1200L)
+                return Res.REVIEW
+            }
+        }
         return null
     }
 
