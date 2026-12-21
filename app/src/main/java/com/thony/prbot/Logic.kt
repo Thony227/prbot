@@ -306,7 +306,8 @@ object Tasks {
     }
 
     // --- Libellés Instagram -------------------------------------------------
-    val TEXTES_SUIVRE = setOf("suivre", "follow", "s'abonner", "suivre en retour", "follow back", "s'abonner en retour")
+    // « S'abonner » (abonnement payant) n'est JAMAIS touché : seul « Suivre » compte.
+    val TEXTES_SUIVRE = setOf("suivre", "follow", "suivre en retour", "follow back")
     val TEXTES_DEJA_SUIVI = setOf(
         "suivi", "suivi(e)", "following", "abonné", "abonnée", "abonné(e)",
         "demandé", "demandée", "demandé(e)", "requested",
@@ -339,7 +340,7 @@ object Tasks {
         return null
     }
 
-    private val RX_SUIVRE_PREFIXE = rx("^(suivre|follow|s'abonner)\\b")
+    private val RX_SUIVRE_PREFIXE = rx("^(suivre|follow)\\b")
 
     fun etatFollow(label: String?, bouton: Boolean, idFollow: Boolean): String? {
         if (label.isNullOrEmpty() || label.length > 25 || label.any { it.isDigit() }) return null

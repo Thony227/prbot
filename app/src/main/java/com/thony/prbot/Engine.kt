@@ -108,6 +108,10 @@ private val RX_CONTINUER = rx("^\\s*(continuer|reprendre|continue|resume|continu
 private val RX_CONTINUER_LARGE = rx("\\b(continuer|continue|reprendre|continuar|reanudar|retomar)\\b")
 private val RX_PLACES_PRIX = rx("(places?|plazas?|slots?|vagas?|lugares)\\s*:|\\$\\s*\\d|\\d\\s*(places?|plazas?|slots?|vagas?)\\b")
 private val RX_PAYANT = rx("essai gratuit|contenu exclusif|abonnement [àa] |free trial|exclusive content|subscribe to |google play|code d.erreur|une erreur s.est produite|something went wrong|avantages")
+private val RX_ANNULER_OK = rx("^\\s*(annuler (la |cette )?t[âa]che|oui,?\\s*annuler|cancel (the |this )?task|yes,?\\s*cancel)\\s*$")
+private val RX_SIGNALER = rx("signaler|report")
+private val RX_COMPTE_INDISPO = rx("(cette page n.est pas disponible|page isn.t available|ce contenu n.est pas disponible|ce compte n.existe pas|utilisateur introuvable|user not found|sorry, this page|le lien que vous avez suivi est peut-[êe]tre bris[ée])")
+private val RX_SEUL_ABONNER = rx("^\\s*(s.abonner|subscribe)( [àa] .{0,30})?\\s*$")
 private val RX_DANGER = rx("annuler|signaler|ne fonctionne pas|cancel|report|doesn.t work|no funciona|cancelar")
 private val RX_PAGE_LIMITE = rx("limite horaire atteinte|pause pour prot[ée]ger vos comptes|hourly limit (reached|hit)|l[ií]mite (horaria|por hora) alcanzad")
 
@@ -196,27 +200,39 @@ private class Runner(private val svc: BotService) {
 
     /** Page web (Chrome) : vrai appui tactile, car le clic d'accessibilité est ignoré. Instagram : clic d'accessibilité. */
     private var jitterFirst = false
+    private var autoriseAnnuler = false
 
     private suspend fun click(n0: N): Boolean {
         if (n0.pkg == ig) return svc.click(n0)
         var n = n0
         val s0 = svc.snap()
         // Garde-fou : jamais « Annuler la tâche », « Le lien ne fonctionne pas », « Signaler »… ni par erreur de position.
-        if (RX_DANGER.containsMatchIn(n.label) && n.label.length <= 40) {
+        val permis = autoriseAnnuler && n.label.length <= 30 && RX_ANNULER_OK.containsMatchIn(n.label)
+        if (!permis && RX_DANGER.containsMatchIn(n.label) && n.label.length <= 40) {
             Bot.log("Bouton dangereux ignoré : « ${n.label.take(30)} ».", 2)
             return false
         }
-        // Vitesse élevée : la fiche s'anime, les boutons bougent. On relit la position juste avant d'appuyer.
+        // Vitesse élevée : la fiche s'anime, les boutons bougent. On n'appuie que lorsque deux lectures successives
+        // montrent le même écran et le bouton au même endroit.
         if (s0 != null && cfg.speedPct >= 150 && n.label.isNotEmpty()) {
-            delay(110)
-            val s1 = svc.snap()
-            val m = s1?.nodes?.filter { it.enabled && it.label == n.label && it.pkg == n.pkg }?.maxByOrNull { it.cy }
-            if (m != null && (Math.abs(m.cx - n.cx) > 3 || Math.abs(m.cy - n.cy) > 3)) n = m
+            var prevH = s0.allText().hashCode()
+            var prevX = n.cx
+            var prevY = n.cy
+            for (k in 0 until 8) {
+                delay(100)
+                val s1 = svc.snap() ?: break
+                val m = s1.nodes.filter { it.enabled && it.label == n.label && it.pkg == n.pkg }.maxByOrNull { it.cy } ?: break
+                val h1 = s1.allText().hashCode()
+                val stable = h1 == prevH && Math.abs(m.cx - prevX) <= 3 && Math.abs(m.cy - prevY) <= 3
+                n = m
+                if (stable) break
+                prevH = h1; prevX = m.cx; prevY = m.cy
+            }
         }
         val nowSnap = svc.snap()
         if (nowSnap != null && nowSnap.pkg == n.pkg) {
             val piege = nowSnap.nodes.firstOrNull {
-                it.label.length in 3..40 && it.label != n.label && RX_DANGER.containsMatchIn(it.label) && it.r.contains(n.cx, n.cy)
+                it.label.length in 3..40 && it.label != n.label && (if (permis) RX_SIGNALER else RX_DANGER).containsMatchIn(it.label) && it.r.contains(n.cx, n.cy)
             }
             if (piege != null) {
                 Bot.log("Appui évité : « ${piege.label.take(30)} » est sous le doigt, j'attends que l'écran se stabilise.", 2)
@@ -865,7 +881,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k19", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k20", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -1392,6 +1408,14 @@ private class Runner(private val svc: BotService) {
                             Bot.log("Action déjà présente : je touche Vérifier sans annuler la tâche.", 0)
                             resultat = "ok"
                         }
+                    }
+                    if (resultat.startsWith("annuler:")) {
+                        Bot.log("[Lecture] ${resultat.removePrefix("annuler:")} : annulation justifiée de la tâche.", 2)
+                        returnBrowser()
+                        waitSnap(4000, 100) { Page(it).panelInfo() != null || Page(it).find(RX_SUIVANTE) != null }
+                        annulerTache(resultat.removePrefix("annuler:"))
+                        mission.id?.let { ignorees.add(it) }
+                        return Res.SKIP
                     }
                     if (resultat != "ok") {
                         returnBrowser()
@@ -2334,6 +2358,36 @@ private class Runner(private val svc: BotService) {
         return "echec" to null
     }
 
+    private val lienKO = HashMap<String, Int>()
+
+    /**
+     * Annulation encadrée : uniquement pour compte indisponible / lien KO / bouton Suivre absent.
+     * Lit l'écran à chaque étape : « Annuler la tâche » puis « Oui, annuler ». Jamais « Signaler ».
+     */
+    private suspend fun annulerTache(raison: String): Boolean {
+        if (!ensureBrowser()) return false
+        autoriseAnnuler = true
+        try {
+            val rxA = rx("^\\s*(annuler (la |cette )?t[âa]che|cancel (the |this )?task)\\s*$")
+            val rxO = rx("^\\s*(oui,?\\s*annuler|yes,?\\s*cancel)\\s*$")
+            if (page()?.find(rxA, 30) == null) {
+                Bot.log("Annulation ($raison) : bouton « Annuler la tâche » non visible, je ne touche à rien.", 2)
+                return false
+            }
+            if (!clickBtn(rxA, "Annuler la tâche", 3000, 30)) return false
+            if (waitSnap(4000, 150) { Page(it).find(rxO, 30) != null } == null) {
+                Bot.log("Annulation : pas de fenêtre de confirmation, j'arrête là.", 2)
+                return false
+            }
+            if (!clickBtn(rxO, "Oui, annuler", 3000, 30)) return false
+            Bot.log("Tâche annulée ($raison).", 1)
+            nap(1500L)
+            return true
+        } finally {
+            autoriseAnnuler = false
+        }
+    }
+
     private suspend fun igDo(a: Act, panel: Panel): String {
         Bot.igPhase = true
         try {
@@ -2345,6 +2399,11 @@ private class Runner(private val svc: BotService) {
 
     private suspend fun igDoInner(a: Act, panel: Panel): String {
         val (err, ns0) = igOpen(a)
+        if (err == "echec") {
+            val k = (lienKO[a.href] ?: 0) + 1
+            lienKO[a.href] = k
+            if (k >= 2) { lienKO.remove(a.href); return "annuler:le lien ne fonctionne pas (Instagram ne s'ouvre pas, 2 essais)" }
+        } else if (err == null) lienKO.remove(a.href)
         if (err != null) return err
         var ns = ns0 ?: return "echec"
         val res = when (a.action) {
@@ -2417,6 +2476,15 @@ private class Runner(private val svc: BotService) {
                 continue
             }
             val ecoule = now() - (if (tClic > 0) tClic else start)
+            if (e == null && clics == 0 && ecoule >= 1200) {
+                val txtIg = Txt.norm(ns.joinToString(" ") { it.label })
+                if (RX_COMPTE_INDISPO.containsMatchIn(txtIg)) {
+                    nap(500L)
+                    ns = igNodes() ?: ns
+                    val t2 = Txt.norm(ns.joinToString(" ") { it.label })
+                    if (RX_COMPTE_INDISPO.containsMatchIn(t2) && det.follow(ns).first == null) return "annuler:compte indisponible"
+                }
+            }
             if (e == null && clics == 0) {
                 if (!scrollFait && ecoule >= 1800) {
                     scrollFait = true
@@ -2428,7 +2496,8 @@ private class Runner(private val svc: BotService) {
                 }
                 if (scrollFait && ecoule >= 3600) {
                     Bot.log("Bouton Suivre introuvable. Boutons vus : ${det.buttonsSummary(ns, 8)}", 2)
-                    return "echec"
+                    val seulAbonner = ns.any { it.buttonLike && RX_SEUL_ABONNER.containsMatchIn(it.label) }
+                    return if (seulAbonner) "annuler:seul « S'abonner » (abonnement payant), pas de Suivre" else "annuler:bouton Suivre absent"
                 }
             }
             nap(200L)
