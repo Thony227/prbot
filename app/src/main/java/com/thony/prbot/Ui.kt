@@ -925,7 +925,7 @@ fun SettingsScreen() {
         TermBox("vérification", C.green) {
             SliderRow("essais de Revérifier (« un peu trop vite »)", cfg.reverifyMax, 3, 60) { v -> Cfg.update { it.copy(reverifyMax = v) } }
             SecRow("délai avant Revérifier", cfg.reverifyDelay, 0, 50) { v -> Cfg.update { it.copy(reverifyDelay = v) } }
-            SliderRow("actualiser quand la même tâche revient N fois", cfg.takenRefresh, 2, 6) { v -> Cfg.update { it.copy(takenRefresh = v) } }
+            SliderRow("attente entre deux actualisations de liste (×10 s)", cfg.takenRefresh, 2, 12) { v -> Cfg.update { it.copy(takenRefresh = v) } }
             SliderRow("marge après une limite horaire (s)", cfg.limitExtra, 0, 180) { v -> Cfg.update { it.copy(limitExtra = v) } }
             SliderRow("écran inconnu : actualiser après (s)", cfg.unknownReload, 5, 90) { v -> Cfg.update { it.copy(unknownReload = v) } }
         }

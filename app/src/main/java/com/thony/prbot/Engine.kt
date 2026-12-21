@@ -881,7 +881,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k20", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k21", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -1109,7 +1109,6 @@ private class Runner(private val svc: BotService) {
     private var dejaPrisN = 0
 
     private suspend fun handleDejaPris() {
-        compterPrise()
         if (++dejaPrisN > 3) {
             Bot.log("Le message « déjà prise » persiste : je ferme la fiche et continue.", 2)
             dejaPrisN = 0
@@ -1782,29 +1781,47 @@ private class Runner(private val svc: BotService) {
     private var prisesDeSuite = 0
     private var dernierRefresh = 0L
     private var nbRefresh = 0
+    private val vusIndispo = HashSet<String>()
+    private val indispoIds = HashSet<String>()
+    private var lastSig: String? = null
 
     /**
-     * Tâche indisponible (places prises, déjà prise, plus de texte…) : on passe à la suivante sans rien casser.
-     * Quand N tâches indisponibles s'enchaînent sans qu'une seule soit faisable (la liste est périmée),
-     * on ferme la fiche et on actualise (tirer vers le bas, ou rechargement 1 fois sur 2), au plus toutes les 20 s.
+     * Tâche indisponible (places prises, plus de texte de commentaire…). On passe à la suivante SANS actualiser
+     * et SANS l'oublier : ces tâches (bug fréquent de pr.social) reviendront quand le bug sera corrigé.
+     * Quand la même fiche indisponible revient dans la même passe, la liste est épuisée : on ferme la fiche (x),
+     * puis on actualise la liste (au plus toutes les N×10 s) et on rend leur chance aux tâches mises de côté.
      */
     private suspend fun compterPrise() {
         prisesDeSuite++
-        if (prisesDeSuite < cfg.takenRefresh.coerceAtLeast(2) || now() - dernierRefresh < 20_000L) return
-        prisesDeSuite = 0
+        val sig = page()?.panelInfo()?.panel?.texte?.let { Txt.norm(it).take(200) } ?: lastSig ?: return
+        lastSig = sig
+        if (vusIndispo.add(sig)) {
+            if (vusIndispo.size > 60) vusIndispo.clear()
+            return
+        }
+        // Deuxième vue de la même fiche indisponible : il ne reste que des tâches bloquées.
+        val gap = cfg.takenRefresh.coerceAtLeast(2) * 10_000L
+        if (now() - dernierRefresh < gap) {
+            nap(2500L)
+            return
+        }
         dernierRefresh = now()
         nbRefresh++
-        Bot.log("$nbRefresh : ${cfg.takenRefresh} tâches indisponibles d'affilée : j'actualise la liste.", 1)
+        vusIndispo.clear()
+        prisesDeSuite = 0
+        Bot.log("Il ne reste que des tâches indisponibles : je ferme la fiche (x) et j'actualise la liste (#$nbRefresh).", 1)
         repeat(2) { if (page()?.panelInfo() != null) closePanel() }
+        ignorees.removeAll(indispoIds)
+        indispoIds.clear()
         if (ensureBrowser()) {
-            if (nbRefresh % 2 == 0) reloadSameTab() else refreshPage()
+            if (nbRefresh % 3 == 0) reloadSameTab() else refreshPage()
             nap(2200L)
             waitSnap((cfg.pageLoadWait + 30) * 100L, 250) { Page(it).webCount() >= 4 }
         }
     }
 
     private suspend fun skipTaken(id: String?) {
-        id?.let { ignorees.add(it) }
+        id?.let { ignorees.add(it); indispoIds.add(it) }
         compterPrise()
         if (!clickSuivante()) closePanel()
     }
