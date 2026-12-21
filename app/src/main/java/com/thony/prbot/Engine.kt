@@ -853,7 +853,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k15", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k16", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -1112,6 +1112,13 @@ private class Runner(private val svc: BotService) {
             return Res.REVIEW
         }
         if (!Tasks.dejaPrise(txt)) dejaPrisN = 0
+        // Écran « terminal » (erreur, plus de place, plus de texte, succès…) avec « Tâche suivante » : on la touche toujours.
+        if (pg.find(RX_SUIVANTE) != null && pg.find(RX_COMMENCER) == null && pg.find(RX_VERIFIER) == null && pg.find(RX_CONTINUER) == null) {
+            Bot.log("Écran terminé (erreur ou fin) avec « Tâche suivante » : je la touche.", 0)
+            clickSuivante()
+            if (Tasks.placesVides(txt, strict = false)) compterPrise()
+            return Res.REVIEW
+        }
         if (RX_ECRAN_ERREUR.containsMatchIn(txt) && pg.find(RX_COMMENCER) == null && pg.find(RX_VERIFIER) == null) {
             if (inconnuDepuis == 0L) {
                 inconnuDepuis = now()
@@ -1710,14 +1717,16 @@ private class Runner(private val svc: BotService) {
 
     private var prisesDeSuite = 0
 
-    /** 3 fiches inutilisables d'affilée (places prises, déjà prise, plus de texte…) : on actualise la liste pour en trouver d'autres. */
+    /** Fiche inutilisable (places prises, déjà prise, plus de texte…) : après N d'affilée, on ferme la fiche et on actualise en tirant vers le bas. */
     private suspend fun compterPrise() {
-        if (++prisesDeSuite >= 3) {
+        if (++prisesDeSuite >= cfg.takenRefresh.coerceAtLeast(1)) {
             prisesDeSuite = 0
-            Bot.log("3 tâches indisponibles d'affilée : j'actualise la page pour trouver d'autres tâches.", 1)
-            if (!clickSuivante()) closePanel()
-            reloadSameTab()
-            nap(1500L)
+            Bot.log("Tâche indisponible : je ferme la fiche et j'actualise (tirer vers le bas).", 1)
+            repeat(2) { if (page()?.panelInfo() != null) closePanel() }
+            if (ensureBrowser()) {
+                refreshPage()
+                nap(1800L)
+            }
         }
     }
 
@@ -1795,7 +1804,11 @@ private class Runner(private val svc: BotService) {
             val s = svc.snap()
             if (s != null && s.pkg != ig && s.pkg != own) {
                 val pg = Page(s)
-                if (takenScreen(pg)) return "prise"
+                if (takenScreen(pg)) {
+                    // On relit l'écran une 2e fois : jamais « prise » sur un état passager (il reste des places).
+                    nap(350L)
+                    if (page()?.let { takenScreen(it) } == true) return "prise"
+                }
                 val txt = Txt.norm(s.allText())
                 if (rxConflit.containsMatchIn(txt) || Tasks.dejaPrise(txt)) return "conflit"
                 val pi = pg.panelInfo()

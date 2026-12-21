@@ -114,7 +114,8 @@ data class Config(
     val proofTasks: Boolean = true,    // faire aussi les tâches qui demandent une capture
     val keepAwake: Boolean = true,     // garder l'écran allumé pendant le bot
     val stopAfter: Int = 0,            // arrêter le bot après N tâches validées (0 = jamais)
-    val dedupHours: Int = 6,           // ne pas refaire la même cible pendant N heures
+    val dedupHours: Int = 6,
+    val takenRefresh: Int = 1,         // actualiser (tirer vers le bas) après N fiches indisponibles d'affilée           // ne pas refaire la même cible pendant N heures
 ) {
     /** Multiplicateur de délais : plus petit = plus rapide. */
     val speed: Double get() = 100.0 / speedPct.coerceIn(20, 600)
@@ -162,6 +163,7 @@ object Cfg {
             keepAwake = sp.getBoolean("keepAwake", d.keepAwake),
             stopAfter = sp.getInt("stopAfter", d.stopAfter),
             dedupHours = sp.getInt("dedupHours", d.dedupHours),
+            takenRefresh = sp.getInt("takenRefresh", d.takenRefresh),
         )
         if (ancien) update { it }
     }
@@ -202,6 +204,7 @@ object Cfg {
             .putBoolean("keepAwake", c.keepAwake)
             .putInt("stopAfter", c.stopAfter)
             .putInt("dedupHours", c.dedupHours)
+            .putInt("takenRefresh", c.takenRefresh)
             .putInt("cfgv", 2)
             .apply()
     }
