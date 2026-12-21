@@ -20,11 +20,22 @@ jobs:
           java-version: 17
 
       # Garde la même clé de signature d'un build à l'autre (sinon Android refuse les mises à jour).
+      # La clé est créée ici (jamais dans le dépôt) puis conservée dans le cache GitHub.
       - name: Restaurer la clé de signature
+        id: ks
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: ghostpr-debug-keystore-v1
+          path: ~/ci-keys/debug.keystore
+          key: ghostpr-ci-keystore-v2
+
+      - name: Créer la clé si absente
+        run: |
+          mkdir -p ~/ci-keys
+          if [ ! -f ~/ci-keys/debug.keystore ]; then
+            keytool -genkeypair -v -keystore ~/ci-keys/debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          echo "KS_PATH=$HOME/ci-keys/debug.keystore" >> "$GITHUB_ENV"
 
       - uses: gradle/actions/setup-gradle@v4
         with:

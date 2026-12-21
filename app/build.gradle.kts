@@ -15,6 +15,19 @@ android {
         versionName = "1.1.0"
     }
 
+    // Clé de signature stable fournie par le CI (KS_PATH) : les mises à jour s'installent par-dessus l'ancienne version.
+    signingConfigs {
+        val ks = System.getenv("KS_PATH")
+        if (ks != null && File(ks).exists()) {
+            getByName("debug") {
+                storeFile = File(ks)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
