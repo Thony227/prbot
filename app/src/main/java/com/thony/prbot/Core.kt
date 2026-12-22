@@ -85,8 +85,8 @@ object Bot {
 data class Config(
     val speedPct: Int = 100,           // 100 = normal ; plus grand = plus rapide
     // Attentes (en dixièmes de seconde)
-    val betweenMin: Int = 2,           // pause entre deux tâches
-    val betweenMax: Int = 5,
+    val betweenMin: Int = 10,          // pause entre deux tâches
+    val betweenMax: Int = 30,
     val startDelay: Int = 1,           // avant d'appuyer sur Commencer
     val linkWait: Int = 90,            // attente max du lien Instagram après Commencer
     val igLoadWait: Int = 180,         // attente max d'ouverture d'Instagram
@@ -99,7 +99,7 @@ data class Config(
     val pauseEvery: Int = 0,           // 0 = aucune pause périodique (seule la limite imposée par PR.SOCIAL s'applique)
     val longPauseMin: Int = 15,
     val longPauseMax: Int = 30,
-    val types: Set<String> = Tasks.ALL_TYPES.toSet(),
+    val types: Set<String> = setOf("follow", "like", "comment"),
     val testMode: Boolean = false,
     val overlay: Boolean = true,
     val igPackage: String = "com.instagram.android",
@@ -115,6 +115,8 @@ data class Config(
     val keepAwake: Boolean = true,     // garder l'écran allumé pendant le bot
     val stopAfter: Int = 0,            // arrêter le bot après N tâches validées (0 = jamais)
     val dedupHours: Int = 6,
+    val refreshLen: Int = 60,          // force du tirage : longueur du geste (% de la hauteur)
+    val refreshMs: Int = 500,          // force du tirage : durée du geste (ms)
     val takenRefresh: Int = 4,         // actualiser (tirer vers le bas) après N fiches indisponibles d'affilée           // ne pas refaire la même cible pendant N heures
 ) {
     /** Multiplicateur de délais : plus petit = plus rapide. */
@@ -164,6 +166,8 @@ object Cfg {
             stopAfter = sp.getInt("stopAfter", d.stopAfter),
             dedupHours = sp.getInt("dedupHours", d.dedupHours),
             takenRefresh = sp.getInt("refreshGap", d.takenRefresh),
+            refreshLen = sp.getInt("refreshLen", d.refreshLen),
+            refreshMs = sp.getInt("refreshMs", d.refreshMs),
         )
         if (ancien) update { it }
     }
@@ -205,6 +209,8 @@ object Cfg {
             .putInt("stopAfter", c.stopAfter)
             .putInt("dedupHours", c.dedupHours)
             .putInt("refreshGap", c.takenRefresh)
+            .putInt("refreshLen", c.refreshLen)
+            .putInt("refreshMs", c.refreshMs)
             .putInt("cfgv", 2)
             .apply()
     }

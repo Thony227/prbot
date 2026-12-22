@@ -218,8 +218,8 @@ private class Runner(private val svc: BotService) {
             var prevH = s0.allText().hashCode()
             var prevX = n.cx
             var prevY = n.cy
-            for (k in 0 until 8) {
-                delay(100)
+            for (k in 0 until 12) {
+                delay(if (cfg.speedPct >= 300) 50L else 100L)
                 val s1 = svc.snap() ?: break
                 val m = s1.nodes.filter { it.enabled && it.label == n.label && it.pkg == n.pkg }.maxByOrNull { it.cy } ?: break
                 val h1 = s1.allText().hashCode()
@@ -856,7 +856,11 @@ private class Runner(private val svc: BotService) {
     private suspend fun refreshPage() {
         val w = svc.screenW
         val h = svc.screenH
-        svc.swipe(w / 2, (h * 0.30).toInt(), w / 2, (h * 0.78).toInt(), 380)
+        // Force réglable : départ haut de page, arrivée plus bas (longueur), durée plus longue = geste plus « appuyé ».
+        val len = cfg.refreshLen.coerceIn(30, 85) / 100.0
+        val y0 = (h * 0.22).toInt()
+        val y1 = (h * (0.22 + len)).toInt().coerceAtMost((h * 0.92).toInt())
+        svc.swipe(w / 2, y0, w / 2, y1, cfg.refreshMs.toLong())
     }
 
     private suspend fun closePanel(): Boolean {
@@ -881,7 +885,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k21", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k22", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -1228,6 +1232,11 @@ private class Runner(private val svc: BotService) {
             return Res.SKIP
         }
 
+        if (panel.type == "comment" && !enCours && panel.commentaire.trim().let { it.isEmpty() || Txt.norm(it) in setOf("fermer", "close", "cerrar", "fechar") }) {
+            Bot.log("Commentaire sans texte lisible : tâche mise de côté (non annulée), Tâche suivante.", 0)
+            skipTaken(mission.id)
+            return Res.SKIP
+        }
         if (panel.placesVides && !enCours) {
             Bot.log("Fiche déjà complète (plus de texte / plus de place) : Tâche suivante tout de suite.", 0)
             skipTaken(mission.id)
