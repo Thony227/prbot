@@ -826,6 +826,9 @@ private class Runner(private val svc: BotService) {
     }
 
     /** Recharge pr.social dans l'onglet courant (menu ⋮ → Actualiser), sans ouvrir d'autre onglet. */
+    private var dernierMenu = 0L
+    private var dernierRelache = 0L
+
     private suspend fun reloadSameTab() {
         val s = svc.snap()
         if (s != null && s.pkg == browserPkg) {
@@ -834,7 +837,10 @@ private class Runner(private val svc: BotService) {
                 !pg.isWeb(it) && it.w > 0 && it.h > 0 &&
                     (it.id.endsWith(":id/menu_button") || rx("plus d.options|more options|^menu$").containsMatchIn(it.d))
             }
-            if (menu != null) {
+            val h = svc.screenH
+            val menuOk = menu != null && menu.cy < h * 0.22 && menu.w < svc.screenW * 0.25 && now() - dernierMenu > 60_000L
+            if (menu != null && menuOk) {
+                dernierMenu = now()
                 click(menu)
                 nap(700L)
                 val s2 = svc.snap()
@@ -863,19 +869,17 @@ private class Runner(private val svc: BotService) {
         svc.swipe(w / 2, y0, w / 2, y1, cfg.refreshMs.toLong())
     }
 
+    /** Ferme la fiche en LISANT l'écran : jamais de toucher à une position devinée (barre d'adresse et menu de Chrome intouchés). */
     private suspend fun closePanel(): Boolean {
         val pg = page() ?: return false
         if (pg.panelInfo() == null) return true
-        pg.find(rx("^\\s*(fermer|close|[x×✕✖])\\s*$"), 12)?.let {
-            click(it)
-            nap(400L)
-            if (page()?.panelInfo() == null) return true
+        val rxX = rx("^\\s*(fermer|close|cerrar|fechar|dismiss|[x×✕✖])\\s*$")
+        val cible = pg.find(rxX, 12) ?: pg.s.nodes.firstOrNull {
+            pg.isWeb(it) && it.w > 0 && it.h > 0 && it.enabled && rxX.containsMatchIn(Txt.norm(it.d)) && it.w < svc.screenW * 0.3
         }
-        val w = svc.screenW
-        val h = svc.screenH
-        for (x in listOf(8, w - 8)) {
-            svc.tap(x, (h * 0.18).toInt())
-            nap(450L)
+        if (cible != null) {
+            click(cible)
+            nap(350L)
             if (page()?.panelInfo() == null) return true
         }
         return false
@@ -885,7 +889,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k22", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k23", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -1021,10 +1025,10 @@ private class Runner(private val svc: BotService) {
             (!u.contains("net=") || u.contains("net=insta"))
         if (surListe) { mauvaisePage = 0; return true }
         // Anti-faux positif : l'adresse doit être mauvaise 3 lectures de suite avant de toucher la barre d'adresse.
-        if (++mauvaisePage < 3) return true
+        if (++mauvaisePage < 5) return true
         mauvaisePage = 0
         Bot.log("Page « $url » au lieu de la liste des tâches Instagram : retour dans le même onglet.", 2)
-        val bar = s.nodes.firstOrNull { it.id.endsWith(":id/url_bar") } ?: return false
+        val bar = s.nodes.firstOrNull { it.id.endsWith(":id/url_bar") && it.cy < svc.screenH * 0.25 } ?: return false
         click(bar)
         nap(500L)
         val bar2 = svc.snap()?.nodes?.firstOrNull { it.id.endsWith(":id/url_bar") } ?: bar
@@ -1078,7 +1082,8 @@ private class Runner(private val svc: BotService) {
             }
             if (pg?.panelInfo() != null) closePanel()
             // Toujours dans l'onglet déjà ouvert : jamais de nouvel onglet.
-            if (n % 3 == 0) reloadSameTab() else refreshPage()
+            if (n % 6 == 0) reloadSameTab() else refreshPage()
+            if (now() - dernierRelache > 30_000L) { dernierRelache = now(); ignorees.removeAll(indispoIds); indispoIds.clear() }
             nap(2500L)
             waitSnap((cfg.pageLoadWait + 50) * 100L, 250) { Page(it).webCount() >= 4 }
             nap(600L)
@@ -1710,12 +1715,7 @@ private class Runner(private val svc: BotService) {
             if (close != null) {
                 click(close)
             } else {
-                // « Curseur » : le X est en haut à droite de la fiche, à hauteur de son titre.
-                val pi0 = pg.panelInfo()
-                val haut = pi0?.let { p0 -> (listOf(pg.s.nodes[p0.root]) + pg.s.descendants(p0.root)).filter { pg.isWeb(it) && it.w > 20 && it.h > 10 } }
-                    ?.minByOrNull { it.r.top }
-                val y = haut?.cy ?: (svc.screenH * 0.40).toInt()
-                svc.tap((svc.screenW * 0.907).toInt(), y)
+                Bot.log("Croix de fermeture introuvable à l'écran : je ne touche à rien de deviné.", 2)
             }
             nap(600L)
             pg = page() ?: return false
@@ -1832,7 +1832,9 @@ private class Runner(private val svc: BotService) {
     private suspend fun skipTaken(id: String?) {
         id?.let { ignorees.add(it); indispoIds.add(it) }
         compterPrise()
-        if (!clickSuivante()) closePanel()
+        // Bug de pr.social : « Tâche suivante » rouvre souvent la même fiche. On ferme (x) pour que le bot choisisse une AUTRE tâche
+        // dans la liste ; sans croix lisible, on touche « Tâche suivante ».
+        if (!closePanel()) clickSuivante()
     }
 
     @Suppress("UNUSED_PARAMETER")
@@ -1911,6 +1913,10 @@ private class Runner(private val svc: BotService) {
                 val txt = Txt.norm(s.allText())
                 if (rxConflit.containsMatchIn(txt) || Tasks.dejaPrise(txt)) return "conflit"
                 val pi = pg.panelInfo()
+                if (pi == null && Tasks.placesVides(txt, strict = true)) {
+                    nap(300L)
+                    if (svc.snap()?.let { Tasks.placesVides(it.allText(), strict = true) } == true) return "prise"
+                }
                 if (pi != null) {
                     if (Tasks.placesVides(s.sub(pi.root), strict = false)) return "prise"
                     val l = pi.panel.liens
