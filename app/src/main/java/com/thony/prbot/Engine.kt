@@ -830,33 +830,10 @@ private class Runner(private val svc: BotService) {
     private var dernierRelache = 0L
 
     private suspend fun reloadSameTab() {
-        val s = svc.snap()
-        if (s != null && s.pkg == browserPkg) {
-            val pg = Page(s)
-            val menu = s.nodes.firstOrNull {
-                !pg.isWeb(it) && it.w > 0 && it.h > 0 &&
-                    (it.id.endsWith(":id/menu_button") || rx("plus d.options|more options|^menu$").containsMatchIn(it.d))
-            }
-            val h = svc.screenH
-            val menuOk = menu != null && menu.cy < h * 0.22 && menu.w < svc.screenW * 0.25 && now() - dernierMenu > 60_000L
-            if (menu != null && menuOk) {
-                dernierMenu = now()
-                click(menu)
-                nap(700L)
-                val s2 = svc.snap()
-                val item = s2?.nodes?.firstOrNull {
-                    it.w > 0 && it.h > 0 && rx("^(actualiser|recharger|reload|refresh)( la page)?$").containsMatchIn(it.t.ifEmpty { it.d })
-                }
-                if (item != null) {
-                    click(item)
-                    Bot.log("Page actualisée (même onglet).", 0)
-                    return
-                }
-                svc.back()
-                nap(300L)
-            }
-        }
+        // Jamais le menu ⋮ ni la barre d'adresse : on actualise uniquement en tirant l'écran vers le bas.
         refreshPage()
+        nap(1200L)
+        if ((page()?.webCount() ?: 0) < 4) refreshPage()
     }
 
     private suspend fun refreshPage() {
@@ -889,7 +866,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k23", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k24", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -1028,15 +1005,11 @@ private class Runner(private val svc: BotService) {
         if (++mauvaisePage < 5) return true
         mauvaisePage = 0
         Bot.log("Page « $url » au lieu de la liste des tâches Instagram : retour dans le même onglet.", 2)
-        val bar = s.nodes.firstOrNull { it.id.endsWith(":id/url_bar") && it.cy < svc.screenH * 0.25 } ?: return false
-        click(bar)
-        nap(500L)
-        val bar2 = svc.snap()?.nodes?.firstOrNull { it.id.endsWith(":id/url_bar") } ?: bar
-        svc.setText(bar2, cfg.siteUrl)
-        nap(250L)
-        svc.imeEnter(bar2)
-        val ok = waitSnap(9000, 250) { urlOf(it)?.contains("pr.social/tasks") == true } != null
-        if (!ok) Bot.log("Je n'ai pas pu revenir à la liste des tâches (barre d'adresse illisible).", 2)
+        // Pas de toucher sur la barre d'adresse : retour arrière (lecture de l'écran ensuite), sinon on attend.
+        svc.back()
+        nap(900L)
+        val ok = urlOf(svc.snap() ?: return false)?.contains("pr.social/tasks") == true
+        if (!ok) Bot.log("Je ne suis pas sur la liste des tâches : je n'ai rien touché, j'attends.", 2)
         return ok
     }
 
