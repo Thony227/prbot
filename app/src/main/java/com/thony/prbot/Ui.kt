@@ -1041,6 +1041,37 @@ fun SettingsScreen() {
             )
         }
 
+        TermBox("comptes (rotation, 4 max)", C.amber) {
+            val ctxA = androidx.compose.ui.platform.LocalContext.current
+            val liste = remember { Browsers.installed(ctxA) }
+            val lignes = remember(cfg.accounts) { (cfg.accounts.lines() + listOf("", "", "", "")).take(4).map { l -> l.split("|").let { (it.getOrNull(0) ?: "") to (it.getOrNull(1) ?: "") } } }
+            fun save(i: Int, pkg: String, ps: String) {
+                val m = lignes.toMutableList(); m[i] = pkg to ps
+                Cfg.update { it.copy(accounts = m.joinToString("\n") { (a, b) -> if (a.isEmpty() && b.isEmpty()) "" else "$a|$b" }) }
+            }
+            Text("# un navigateur (connecté à un compte pr.social) + le pseudo Instagram correspondant. Laisse vide pour ne pas tourner.", color = C.dim, fontSize = 11.sp, lineHeight = 15.sp)
+            for (i in 0 until 4) {
+                val (pkg, ps) = lignes[i]
+                val nom = liste.firstOrNull { it.first == pkg }?.second ?: if (pkg.isEmpty()) "navigateur : aucun" else pkg
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${i + 1}", color = C.amber, fontSize = 13.sp, modifier = Modifier.padding(end = 8.dp))
+                    Text(nom, color = C.text, fontSize = 12.sp, modifier = Modifier.weight(1f).clip(sharp).border(1.dp, C.line, sharp)
+                        .clickable {
+                            val ids = listOf("") + liste.map { it.first }
+                            save(i, ids[(ids.indexOf(pkg).coerceAtLeast(0) + 1) % ids.size], ps)
+                        }.padding(10.dp))
+                    OutlinedTextField(
+                        value = ps, onValueChange = { v -> save(i, pkg, v.trim().removePrefix("@")) }, singleLine = true,
+                        placeholder = { Text("pseudo Instagram", fontSize = 11.sp, color = C.dim) },
+                        textStyle = TextStyle(fontFamily = Mono, fontSize = 12.sp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = C.amber, unfocusedBorderColor = C.line, cursorColor = C.amber, focusedTextColor = C.text, unfocusedTextColor = C.text),
+                        modifier = Modifier.weight(1.2f).padding(start = 8.dp),
+                    )
+                }
+            }
+            SliderRow("changer de compte toutes les N tâches", cfg.rotateEvery, 5, 200) { v -> Cfg.update { it.copy(rotateEvery = v) } }
+        }
+
         TermBox("cible", C.cyan) {
             OutlinedTextField(
                 value = cfg.siteUrl,

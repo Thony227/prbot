@@ -115,6 +115,8 @@ data class Config(
     val keepAwake: Boolean = true,     // garder l'écran allumé pendant le bot
     val stopAfter: Int = 0,            // arrêter le bot après N tâches validées (0 = jamais)
     val dedupHours: Int = 6,
+    val accounts: String = "",         // jusqu'à 4 lignes « paquet-navigateur|pseudo-instagram »
+    val rotateEvery: Int = 25,         // changer de compte toutes les N tâches
     val refreshLen: Int = 60,          // force du tirage : longueur du geste (% de la hauteur)
     val refreshMs: Int = 500,          // force du tirage : durée du geste (ms)
     val takenRefresh: Int = 4,         // actualiser (tirer vers le bas) après N fiches indisponibles d'affilée           // ne pas refaire la même cible pendant N heures
@@ -166,6 +168,8 @@ object Cfg {
             stopAfter = sp.getInt("stopAfter", d.stopAfter),
             dedupHours = sp.getInt("dedupHours", d.dedupHours),
             takenRefresh = sp.getInt("refreshGap", d.takenRefresh),
+            accounts = sp.getString("accounts", d.accounts) ?: d.accounts,
+            rotateEvery = sp.getInt("rotateEvery", d.rotateEvery),
             refreshLen = sp.getInt("refreshLen", d.refreshLen),
             refreshMs = sp.getInt("refreshMs", d.refreshMs),
         )
@@ -209,6 +213,8 @@ object Cfg {
             .putInt("stopAfter", c.stopAfter)
             .putInt("dedupHours", c.dedupHours)
             .putInt("refreshGap", c.takenRefresh)
+            .putString("accounts", c.accounts)
+            .putInt("rotateEvery", c.rotateEvery)
             .putInt("refreshLen", c.refreshLen)
             .putInt("refreshMs", c.refreshMs)
             .putInt("cfgv", 2)

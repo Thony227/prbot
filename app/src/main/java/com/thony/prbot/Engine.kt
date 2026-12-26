@@ -334,8 +334,86 @@ private class Runner(private val svc: BotService) {
     }
 
     /** Attend la fin de la limite horaire de pr.social, sans rien toucher ; recharge la page à la fin du minuteur. */
+    // ------------------------------------------------------------- rotation de comptes (jusqu'à 4)
+
+    private class Acc(val pkg: String, val pseudo: String)
+    private var accIdx = 0
+    private var tachesCompte = 0
+    private val accLimit = HashMap<Int, Long>()
+
+    private fun mk(k: String) = (if (accounts().size >= 2) "$accIdx|" else "") + k
+
+    private fun accounts(): List<Acc> = cfg.accounts.lines().mapNotNull { l ->
+        val p = l.split("|")
+        if (p.size >= 2 && p[0].isNotBlank() && p[1].isNotBlank()) Acc(p[0].trim(), p[1].trim().removePrefix("@").lowercase()) else null
+    }.take(4)
+
+    /** Passe au compte suivant (navigateur + compte Instagram) ; [limitSec] > 0 : le compte actuel est en limite horaire. */
+    private suspend fun rotateAccount(raison: String, limitSec: Int = 0): Boolean {
+        val accs = accounts()
+        if (accs.size < 2) return false
+        val cur = accIdx.coerceIn(0, accs.size - 1)
+        if (limitSec > 0) accLimit[cur] = now() + limitSec * 1000L
+        val j = (1 until accs.size).map { (cur + it) % accs.size }.firstOrNull { (accLimit[it] ?: 0L) <= now() }
+        if (j == null) {
+            Bot.log("Rotation ($raison) : tous les comptes sont en limite, j'attends sur celui-ci.", 2)
+            return false
+        }
+        val acc = accs[j]
+        Bot.log("Changement de compte ($raison) : compte ${j + 1}/${accs.size} → @${acc.pseudo}.", 1)
+        status("Changement de compte")
+        if (!switchInstagram(acc.pseudo)) {
+            Bot.log("Impossible de passer sur @${acc.pseudo} dans Instagram : je reste sur le compte actuel.", 3)
+            returnBrowser()
+            return false
+        }
+        accIdx = j
+        tachesCompte = 0
+        browserPkg = acc.pkg
+        ignorees.clear()
+        if (!ensureBrowser()) return false
+        nap(1500L)
+        refreshPage()
+        nap(2500L)
+        waitSnap((cfg.pageLoadWait + 30) * 100L, 250) { Page(it).webCount() >= 4 }
+        return true
+    }
+
+    /** Change de compte dans l'appli Instagram en LISANT l'écran : onglet Profil → pseudo en haut → compte voulu. */
+    private suspend fun switchInstagram(pseudo: String): Boolean {
+        Bot.igPhase = true
+        try {
+            svc.launchPackage(ig)
+            var s = waitSnap(10000, 250) { it.pkg == ig && it.nodes.size > 8 } ?: return false
+            fun haut(sn: Snap) = sn.nodes.filter { it.pkg == ig && it.w > 0 && it.cy < svc.screenH * 0.20 }
+            fun affiche(sn: Snap) = haut(sn).any { Txt.norm(it.label).removePrefix("@") == pseudo }
+            val rxProfil = rx("^(profil|profile|perfil)$")
+            val tab = s.nodes.firstOrNull { it.pkg == ig && it.cy > svc.screenH * 0.85 && it.w > 0 && rxProfil.containsMatchIn(Txt.norm(it.label)) }
+            if (tab != null) { click(tab); nap(900L) }
+            s = waitSnap(5000, 200) { it.pkg == ig } ?: return false
+            if (affiche(s)) { Bot.log("Instagram est déjà sur @$pseudo.", 0); return true }
+            val rxNon = rx("cr[ée]er|plus d.options|more options|notifications?|menu|param[èe]tres|settings|retour|back|ajouter|add|t[ée]l[ée]charger")
+            val nom = haut(s).filter { (it.clickable || it.buttonLike) && it.label.length in 2..40 && !rxNon.containsMatchIn(Txt.norm(it.label)) }
+                .maxByOrNull { it.w } ?: run { Bot.log("Instagram : nom de profil introuvable en haut de l'écran.", 2); return false }
+            click(nom)
+            nap(900L)
+            s = waitSnap(5000, 200) { sn -> sn.pkg == ig && sn.nodes.any { Txt.norm(it.label).removePrefix("@").contains(pseudo) && it.cy > svc.screenH * 0.2 } } ?: run {
+                Bot.log("Instagram : @$pseudo absent de la liste des comptes (connecte-le dans Instagram d'abord).", 3)
+                svc.back(); return false
+            }
+            val cible = s.nodes.filter { it.pkg == ig && it.w > 0 && it.cy > svc.screenH * 0.2 && Txt.norm(it.label).removePrefix("@").contains(pseudo) }.maxByOrNull { it.w } ?: return false
+            click(cible)
+            val ok = waitSnap(8000, 250) { sn -> sn.pkg == ig && affiche(sn) } != null
+            if (!ok) Bot.log("Instagram : le compte @$pseudo n'est pas affiché après le changement.", 3)
+            return ok
+        } finally {
+            Bot.igPhase = false
+        }
+    }
+
     private suspend fun attendreFinLimite(secondes: Int) {
         val total = secondes.coerceIn(10, 3 * 3600) + cfg.limitExtra
+        if (rotateAccount("limite horaire", total)) return
         Bot.log("Limite horaire de pr.social détectée : j'attends ${total / 60} min ${total % 60} s sans rien toucher.", 2)
         Bot.setLed(Led.PAUSE, 1500)
         val fin = now() + total * 1000L
@@ -866,7 +944,7 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k24", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k25", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
@@ -941,7 +1019,9 @@ private class Runner(private val svc: BotService) {
                     reinits = 0
                     blocages = 0
                     valides++
+                    tachesCompte++
                     Bot.log("Tâche validée (#$valides).", 1)
+                    if (accounts().size >= 2 && tachesCompte >= cfg.rotateEvery) rotateAccount("${cfg.rotateEvery} tâches faites")
                     if (cfg.stopAfter > 0 && valides >= cfg.stopAfter) {
                         Bot.log("Objectif de ${cfg.stopAfter} tâches atteint : j'arrête le bot.", 1)
                         Engine.stop()
@@ -976,7 +1056,7 @@ private class Runner(private val svc: BotService) {
     private fun dejaFaitRow(r: Row): Boolean {
         val pseudo = Regex("@[A-Za-z0-9._]+").find(r.text)?.value ?: return false
         if (rx("\\b(continuer|en cours)\\b").containsMatchIn(r.text)) return false
-        return Mem.dejaFait("https://www.instagram.com/${pseudo.removePrefix("@")}/")
+        return Mem.dejaFait(mk("https://www.instagram.com/${pseudo.removePrefix("@")}/"))
     }
 
     private fun urlOf(s: Snap): String? =
@@ -1174,7 +1254,7 @@ private class Runner(private val svc: BotService) {
     }
 
     private fun compterValidee(actions: List<Act>, panel: Panel) {
-        for (a in actions) if (!a.href.startsWith("tap:")) Mem.memoriser(a.href)
+        for (a in actions) if (!a.href.startsWith("tap:")) Mem.memoriser(mk(a.href))
         echecsEnCours = 0
         prisesDeSuite = 0
         stat { s ->
@@ -1264,7 +1344,7 @@ private class Runner(private val svc: BotService) {
         var pg = page() ?: return Res.FAIL
         if (!enCours && pg.find(RX_COMMENCER) != null) {
             val liens = panel.liens
-            if (liens.isNotEmpty() && liens.all { Mem.dejaFait(it.href) }) {
+            if (liens.isNotEmpty() && liens.all { Mem.dejaFait(mk(it.href)) }) {
                 Bot.log("Actions déjà faites récemment : sautée.", 0)
                 return abandon()
             }
@@ -1470,7 +1550,7 @@ private class Runner(private val svc: BotService) {
                 "prise" -> return Res.SKIP
                 "incertain" -> {
                     stat { it.copy(review = it.review + 1) }
-                    for (a in actions) if (!a.href.startsWith("tap:")) Mem.memoriser(a.href)
+                    for (a in actions) if (!a.href.startsWith("tap:")) Mem.memoriser(mk(a.href))
                     return Res.REVIEW
                 }
                 "ok" -> {
@@ -2136,7 +2216,7 @@ private class Runner(private val svc: BotService) {
             if (typeBloque(type)) continue
             val pseudo = Regex("@[A-Za-z0-9._]+").find(row.text)?.value
             if (pseudo != null && !enCours && type == "follow" &&
-                Mem.dejaFait("https://www.instagram.com/${pseudo.removePrefix("@")}/")
+                Mem.dejaFait(mk("https://www.instagram.com/${pseudo.removePrefix("@")}/"))
             ) {
                 Bot.log("Déjà fait récemment, sautée : $pseudo", 0)
                 ignorees.add(row.id)
