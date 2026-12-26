@@ -381,12 +381,21 @@ private class Runner(private val svc: BotService) {
 
     /** Change de compte dans l'appli Instagram en LISANT l'écran : onglet Profil → pseudo en haut → compte voulu. */
     private suspend fun switchInstagram(pseudo: String): Boolean {
+        repeat(2) { k ->
+            if (switchInstagramUne(pseudo)) return true
+            if (k == 0) { Bot.log("Nouvel essai de changement de compte Instagram…", 2); svc.back(); nap(800L) }
+        }
+        return false
+    }
+
+    private suspend fun switchInstagramUne(pseudo: String): Boolean {
         Bot.igPhase = true
         try {
             svc.launchPackage(ig)
             var s = waitSnap(10000, 250) { it.pkg == ig && it.nodes.size > 8 } ?: return false
             fun haut(sn: Snap) = sn.nodes.filter { it.pkg == ig && it.w > 0 && it.cy < svc.screenH * 0.20 }
-            fun affiche(sn: Snap) = haut(sn).any { Txt.norm(it.label).removePrefix("@") == pseudo }
+            fun affiche(sn: Snap) = haut(sn).any { val l = Txt.norm(it.label).removePrefix("@"); l == pseudo || (l.length < 60 && Regex("(^|[^a-z0-9._])" + Regex.escape(pseudo) + "($|[^a-z0-9._])").containsMatchIn(l)) }
+            if (det.loginScreen(s.nodes)) { Bot.log("Instagram est déconnecté (écran de connexion) : impossible de passer sur @$pseudo.", 3); return false }
             val rxProfil = rx("^(profil|profile|perfil)$")
             val tab = s.nodes.firstOrNull { it.pkg == ig && it.cy > svc.screenH * 0.85 && it.w > 0 && rxProfil.containsMatchIn(Txt.norm(it.label)) }
             if (tab != null) { click(tab); nap(900L) }
@@ -401,7 +410,8 @@ private class Runner(private val svc: BotService) {
                 Bot.log("Instagram : @$pseudo absent de la liste des comptes (connecte-le dans Instagram d'abord).", 3)
                 svc.back(); return false
             }
-            val cible = s.nodes.filter { it.pkg == ig && it.w > 0 && it.cy > svc.screenH * 0.2 && Txt.norm(it.label).removePrefix("@").contains(pseudo) }.maxByOrNull { it.w } ?: return false
+            val cands = s.nodes.filter { it.pkg == ig && it.w > 0 && it.cy > svc.screenH * 0.2 && Txt.norm(it.label).removePrefix("@").contains(pseudo) }
+            val cible = cands.firstOrNull { Txt.norm(it.label).removePrefix("@") == pseudo } ?: cands.maxByOrNull { it.w } ?: return false
             click(cible)
             val ok = waitSnap(8000, 250) { sn -> sn.pkg == ig && affiche(sn) } != null
             if (!ok) Bot.log("Instagram : le compte @$pseudo n'est pas affiché après le changement.", 3)
@@ -944,13 +954,21 @@ private class Runner(private val svc: BotService) {
 
     suspend fun run() {
         Bot.stats.value = Stats(startedAt = now())
-        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k25", 0)
+        Bot.log("Appareil : ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) · version k26", 0)
         Bot.log("Démarrage" + if (cfg.testMode) " — MODE TEST (aucune action réelle)" else "", 1)
         if (!ensureBrowser()) {
             Bot.log("Impossible d'atteindre PR.SOCIAL. Ouvre-le dans ton navigateur, puis relance.", 3)
             return
         }
         Bot.log("[1/9] Chrome ouvert sur les tâches Instagram.", 1)
+        accounts().let { accs ->
+            if (accs.size >= 2) {
+                accIdx = accs.indexOfFirst { it.pkg == browserPkg }.let { if (it < 0) 0 else it }
+                Bot.log("Rotation de comptes : compte ${accIdx + 1}/${accs.size} (@${accs[accIdx].pseudo}), vérification d'Instagram…", 1)
+                if (!switchInstagram(accs[accIdx].pseudo)) Bot.log("Je n'ai pas pu confirmer que Instagram est sur @${accs[accIdx].pseudo}.", 3)
+                returnBrowser()
+            }
+        }
         var echecs = 0
         var reinits = 0
         var blocages = 0
@@ -960,6 +978,16 @@ private class Runner(private val svc: BotService) {
             waitIfPaused()
             respectGlobalLimit()
             waitHourlyCap()
+            accounts().let { accs ->
+                if (accs.size >= 2) {
+                    val a = accs[accIdx.coerceIn(0, accs.size - 1)]
+                    if (browserPkg != a.pkg) {
+                        Bot.log("Le navigateur actif n'est pas celui du compte ${accIdx + 1} : je reviens sur le bon.", 2)
+                        browserPkg = a.pkg
+                        ensureBrowser()
+                    }
+                }
+            }
             status("Recherche d'une tâche")
             val res = try {
                 processOne()
@@ -972,6 +1000,11 @@ private class Runner(private val svc: BotService) {
             }
             when (res) {
                 Res.LOGIN -> {
+                    val accs = accounts()
+                    if (accs.size >= 2) {
+                        Bot.log("Instagram est déconnecté pour le compte ${accIdx + 1} : je le mets de côté 3 h et je passe au suivant.", 3)
+                        if (rotateAccount("Instagram déconnecté", 3 * 3600)) continue
+                    }
                     Bot.log("Instagram demande une connexion : connecte-toi puis relance.", 3)
                     return
                 }
