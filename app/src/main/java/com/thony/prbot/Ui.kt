@@ -92,6 +92,50 @@ import java.util.Date
 import java.util.Locale
 
 /** Palette « kaléidoscope » : noir profond, rouge sang, cendre. Les noms de couleurs sont conservés. */
+/** Signature « Thony Mbolatiana » : encre orange façon manga, trait de pinceau et petit shuriken (dessin original). */
+@Composable
+fun Signature(modifier: Modifier = Modifier, taille: Int = 22) {
+    val orange = Color(0xFFFF8A1F)
+    val orange2 = Color(0xFFFFC14D)
+    Column(modifier, horizontalAlignment = Alignment.Start) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Canvas(Modifier.size((taille * 0.8f).dp)) {
+                val c = center
+                val r = size.minDimension / 2f
+                val p = androidx.compose.ui.graphics.Path()
+                for (i in 0 until 4) {
+                    val a = Math.toRadians(i * 90.0 - 45.0)
+                    val b = Math.toRadians(i * 90.0 + 45.0)
+                    p.moveTo(c.x, c.y)
+                    p.lineTo((c.x + r * Math.cos(a)).toFloat(), (c.y + r * Math.sin(a)).toFloat())
+                    p.lineTo((c.x + r * 0.35f * Math.cos((a + b) / 2)).toFloat(), (c.y + r * 0.35f * Math.sin((a + b) / 2)).toFloat())
+                    p.close()
+                }
+                rotate(20f) { drawPath(p, orange) }
+                drawCircle(C.bg, r * 0.18f, c)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "Thony Mbolatiana",
+                fontSize = taille.sp,
+                fontFamily = FontFamily.Cursive,
+                fontWeight = FontWeight.Bold,
+                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                color = orange,
+                style = TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0xFFB3123F), androidx.compose.ui.geometry.Offset(2f, 3f), 4f)),
+            )
+        }
+        Canvas(Modifier.fillMaxWidth().height(6.dp).padding(top = 2.dp)) {
+            val w = size.width
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(0f, size.height * 0.7f)
+                cubicTo(w * 0.25f, size.height * 0.1f, w * 0.6f, size.height * 1.0f, w, size.height * 0.3f)
+            }
+            drawPath(path, Brush.horizontalGradient(listOf(orange, orange2, Color.Transparent)), style = Stroke(width = 4f, cap = StrokeCap.Round))
+        }
+    }
+}
+
 object C {
     val bg = Color(0xFF050203)
     val surface = Color(0xFF0D0709)
@@ -458,6 +502,7 @@ fun HomeScreen(onMenu: () -> Unit = {}) {
             Column(Modifier.weight(1f)) {
                 Text("Kaléidoscope", fontSize = 24.sp, fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, color = C.text)
                 Text("Gestionnaire de bot PR.SOCIAL", fontSize = 12.sp, color = C.dim)
+                Signature(Modifier.padding(top = 2.dp), 18)
             }
             Box(
                 Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(C.surface2)
@@ -1216,6 +1261,7 @@ fun ToolsScreen(onBack: () -> Unit = {}) {
         }
 
         TermBox("about", C.green) {
+            Signature(Modifier.padding(bottom = 8.dp), 26)
             Text(
                 "Kaleidoscope 1.0 :: service d'accessibilite Android.\n" +
                     "Donnees 100% locales.\n" +
