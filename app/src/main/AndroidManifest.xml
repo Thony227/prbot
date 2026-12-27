@@ -56,6 +56,27 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".WebProfile0"
+            android:exported="false"
+            android:process=":web0"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity
+            android:name=".WebProfile1"
+            android:exported="false"
+            android:process=":web1"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity
+            android:name=".WebProfile2"
+            android:exported="false"
+            android:process=":web2"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity
+            android:name=".WebProfile3"
+            android:exported="false"
+            android:process=":web3"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
         <service
             android:name=".BotService"
             android:exported="true"

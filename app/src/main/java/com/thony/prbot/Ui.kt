@@ -1117,6 +1117,18 @@ fun SettingsScreen() {
             SliderRow("changer de compte toutes les N tâches", cfg.rotateEvery, 5, 200) { v -> Cfg.update { it.copy(rotateEvery = v) } }
         }
 
+        TermBox("navigateur intégré (profils séparés)", C.amber) {
+            val ctxW = androidx.compose.ui.platform.LocalContext.current
+            Text("# 4 profils, chacun avec sa propre connexion pr.social. Connecte chaque profil une fois. Touche DUMP dans le navigateur pour m'envoyer la structure réelle de la page.", color = C.dim, fontSize = 11.sp, lineHeight = 15.sp)
+            for (i in 0 until 4) {
+                Spacer(Modifier.height(6.dp))
+                TermButton("OUVRIR PROFIL ${i + 1}", C.amber) {
+                    val cls = when (i) { 0 -> WebProfile0::class.java; 1 -> WebProfile1::class.java; 2 -> WebProfile2::class.java; else -> WebProfile3::class.java }
+                    ctxW.startActivity(android.content.Intent(ctxW, cls))
+                }
+            }
+        }
+
         TermBox("cible", C.cyan) {
             OutlinedTextField(
                 value = cfg.siteUrl,
